@@ -62,6 +62,19 @@
     <binary>snaptray</binary>
   </provides>
   <releases>
+    <release version="3.4.5" date="2026-12-24">
+      <description>
+        <p>New annotation and editor features:</p>
+        <ul>
+          <li>Bring to Front and Send to Back for floating elements from the right-click menu, with Undo and Redo.</li>
+          <li>Quick Access tray now shows the 24 most recent captures in 2 rows of 12, with thumbnails that auto-fit and no horizontal scrolling.</li>
+          <li>New Blank Canvas toggle in the Canvas editor bar: create a blank canvas (1280 x 720 white by default), with transparent or custom background colors and size presets.</li>
+          <li>Step numbering styles: a dropdown first on the left of the Step toolbar offers 1, 2, 3; A, B, C; a, b, c; I, II, III; and i, ii, iii. Reset Step Counter keeps the chosen style.</li>
+          <li>Curved Text with draggable two-point Bezier bend handles like curved arrows, plus Character Size Taper from -100% to +100%, both available in the Text editor toolbar and the Text floating edit box.</li>
+        </ul>
+        <p>Also fixes a test-suite shutdown crash on Python 3.12 in continuous integration. No change to app behavior beyond the features above.</p>
+      </description>
+    </release>
     <release version="3.4.4" date="2026-12-24">
       <description>
         <p>New annotation and editor features:</p>

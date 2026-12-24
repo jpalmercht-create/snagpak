@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "snaptray"
-version = "3.4.4"
+version = "3.4.5"
 description = "Screen capture, annotation editor and capture library for Linux (Wayland-friendly)"
 readme = "README.md"
 license = { text = "MIT" }

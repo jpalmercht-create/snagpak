@@ -4,6 +4,21 @@ All notable changes to SnapTray are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses [Semantic Versioning](https://semver.org/).
 
+## [3.4.5] - 2026-12-24
+
+### Added
+
+- Right-click Bring to Front / Send to Back for floating elements, with Undo/Redo.
+- 2x12 Quick Access tray: the 24 most recent captures in 2 rows of 12, auto-fit thumbnails, no horizontal scrolling.
+- New Blank Canvas toggle in the Canvas editor bar (1280 x 720 white by default, transparent or custom background color, size presets).
+- Step numbering styles dropdown, first on the left of the Step toolbar (1, 2, 3; A, B, C; a, b, c; I, II, III; i, ii, iii), respected by Reset Step Counter.
+- Curved Text with draggable two-point Bezier handles matching curved arrows, and Character Size Taper (-100% to +100%), synced in the Text editor toolbar and the Text floating edit box.
+
+### Fixed
+
+- Undo for curved text bend-handle drags.
+- CI: the test suite no longer segfaults during session-fixture teardown on Python 3.12 after all tests pass (test-only change).
+
 ## [3.4.4] - 2026-12-24
 
 ### Added
