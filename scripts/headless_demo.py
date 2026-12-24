@@ -124,7 +124,7 @@ def build_library(lib: Library):
     ]
     for img, title, when, folder, tags in samples:
         lib.add_capture(img, title=title, created_at=when, folder_id=folder, tags=tags, source="region")
-    main = lib.add_capture(sample_login(), title="User admin page - v3 demo", created_at=now - timedelta(minutes=5),
+    main = lib.add_capture(sample_login(), title="User admin page", created_at=now - timedelta(minutes=5),
                            folder_id=f_sub, tags=["v3", "security", "training"], source="window")
     return main
 

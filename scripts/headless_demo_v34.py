@@ -62,9 +62,9 @@ def main():
     # move the mouse away: the edit box must persist while selected
     QTest.mouseMove(ed.view.viewport(), ed.view.mapFromScene(QPointF(760, 520)))
     app.processEvents()
-    w.statusBar().showMessage("SnagPak v3.4: Insert - built-in transparent stamps, Size / Color / Opacity editing")
+    w.statusBar().showMessage("SnagPak v4.0: Insert - built-in transparent stamps, Size / Color / Opacity editing")
     app.processEvents()
-    out = ROOT / "screenshots" / "editor_v3_4_insert.png"
+    out = ROOT / "screenshots" / "editor_v4_insert.png"
     assert w.grab().save(str(out))
     hb = ed.view.hover_popup
     print("tool:", sc.tool, "selected:", it.isSelected(), "popup visible:", hb.isVisible(),

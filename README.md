@@ -6,7 +6,7 @@
 
 **Capture, annotate and organize screenshots on Linux and Windows.** SnagPak is a free, open-source (MIT) screen capture tool with a full annotation editor and a built-in capture library. It is written in Python with Qt (PyQt6 on Linux, PyQt5 on Windows) and Pillow, works on **Linux (Wayland and X11)** and on **Windows 8.1, 10 and 11**.
 
-![SnagPak editor with the Insert tool](screenshots/editor_v3_4_insert.png)
+![SnagPak editor with the Insert tool](screenshots/editor_v4_insert.png)
 
 | Built-in stamp library | Vertical Cut Out |
 | --- | --- |
