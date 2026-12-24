@@ -46,3 +46,23 @@ def make_image(w=200, h=120, color="#3366cc"):
 def scene(qapp):
     from snaptray.canvas import CanvasScene
     return CanvasScene(make_image())
+
+
+# Qt's offscreen platform can segfault during interpreter shutdown (garbage collection
+# in pytest_unconfigure) after every test has already finished, which makes CI report
+# exit code 139. Exit with pytest's real status once the session is done and the
+# summary has been printed, before that shutdown crash can happen.
+import sys as _sys
+
+_SESSION_EXIT_STATUS = {"code": 0}
+
+
+def pytest_sessionfinish(session, exitstatus):
+    _SESSION_EXIT_STATUS["code"] = int(exitstatus)
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_unconfigure(config):
+    _sys.stdout.flush()
+    _sys.stderr.flush()
+    os._exit(_SESSION_EXIT_STATUS["code"])
