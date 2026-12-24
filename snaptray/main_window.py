@@ -253,12 +253,17 @@ class MainWindow(QMainWindow):
             "minimized": self.isMinimized(),
             "active": self.isActiveWindow(),
         }
+        # Wayland: a minimized GNOME window still reports visible / not minimized /
+        # exposed, only inactive. Hiding it and showing it again on Esc would map a
+        # brand-new, unminimized window, so leave inactive Wayland windows untouched.
+        self._pre_capture_state["leave_alone"] = self._wayland_inactive_window()
         if not self._prime_flatpak_portal_permission(mode):
             # The user cancelled/denied GNOME's one-time permission dialog: stop here.
             self.statusBar().showMessage("Capture cancelled", 3000)
             self._restore_after_cancel()
             return
-        self.hide()
+        if not self._pre_capture_state["leave_alone"]:
+            self.hide()
         QTimer.singleShot(int(delay) * 1000 + 350, lambda: self._do_capture(mode, action, copy))
 
     def _prime_flatpak_portal_permission(self, mode: str) -> bool:
@@ -321,10 +326,37 @@ class MainWindow(QMainWindow):
         errors = getattr(self.engine, "last_silent_portal_errors", None) or []
         return any("portal response code 2" in str(e) for e in errors)
 
+    def _on_wayland(self) -> bool:
+        app = QApplication.instance()
+        if app is not None and app.platformName() == "wayland":
+            return True
+        return bool(session_info().get("wayland"))
+
+    def _wayland_inactive_window(self) -> bool:
+        """True when SnapTray's window is shown but not focused on Wayland.
+
+        On GNOME Wayland a window minimized from the titlebar / Super+H keeps
+        isVisible() == True, isMinimized() == False and isExposed() == True; the only
+        hint is isActiveWindow() == False (identical to a window in the background).
+        Such a window is not in the screenshot, or is behind other windows, so it must
+        not be hidden for the capture: hide() destroys its Wayland surface and any
+        later show() maps a new window on top, unminimized (Mutter ignores
+        WA_ShowWithoutActivating and the minimized state of a newly mapped window)."""
+        return (self._on_wayland() and self.isVisible() and not self.isMinimized()
+                and not self.isActiveWindow())
+
+    def _left_alone_for_capture(self) -> bool:
+        st = getattr(self, "_pre_capture_state", None)
+        return bool(st and st.get("leave_alone"))
+
     def _restore_after_cancel(self):
         """Cancel (Esc / right-click): put the window back without changing focus."""
         st = getattr(self, "_pre_capture_state", None) or {"visible": True, "minimized": False, "active": True}
         self._pre_capture_state = None
+        if st.get("leave_alone"):
+            # Wayland window that was minimized or in the background: it was never
+            # hidden, so it is still exactly as the user left it. Do not show it.
+            return
         if not st["visible"]:
             # Window was hidden (fresh --capture launch, or closed to background): stay hidden.
             self.hide()
@@ -344,7 +376,7 @@ class MainWindow(QMainWindow):
 
     def _do_capture(self, mode, action, copy):
         # Works whether the window was visible or already hidden (e.g. launched with --capture).
-        if self.isVisible():
+        if self.isVisible() and not self._left_alone_for_capture():
             self.hide()
         if mode == "region":
             full, backend = grab_fullscreen_silent(self.engine)
@@ -430,7 +462,8 @@ class MainWindow(QMainWindow):
                   file=sys.stderr, flush=True)
             img = None
         finally:
-            self.hide()
+            if not self._left_alone_for_capture():
+                self.hide()
         if _looks_blank(img):
             img = None
         return img

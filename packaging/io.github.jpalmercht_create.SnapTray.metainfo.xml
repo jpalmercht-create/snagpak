@@ -62,6 +62,14 @@
     <binary>snaptray</binary>
   </provides>
   <releases>
+    <release version="3.4.6" date="2026-12-24">
+      <description>
+        <p>Bug fix:</p>
+        <ul>
+          <li>GNOME Wayland: cancelling a capture with Esc or a right-click no longer reopens the SnapTray window when it was minimized. SnapTray now leaves its window alone on Wayland when it is not the focused window, so a minimized window stays minimized and a window in the background stays in the background.</li>
+        </ul>
+      </description>
+    </release>
     <release version="3.4.5" date="2026-12-24">
       <description>
         <p>New annotation and editor features:</p>

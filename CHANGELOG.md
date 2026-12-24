@@ -4,6 +4,12 @@ All notable changes to SnapTray are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses [Semantic Versioning](https://semver.org/).
 
+## [3.4.6] - 2026-12-24
+
+### Fixed
+
+- GNOME Wayland: pressing Esc (or right-click) to cancel a capture no longer reopens SnapTray when its window was minimized. On Wayland a minimized window still reports itself as visible and not minimized, so SnapTray hid it for the capture and showed it again on cancel, which mapped a new, unminimized window. On Wayland, SnapTray now leaves its window untouched when it is not the focused window, so a minimized window stays minimized and a window in the background stays in the background.
+
 ## [3.4.5] - 2026-12-24
 
 ### Added
