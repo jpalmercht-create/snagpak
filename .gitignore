@@ -27,3 +27,8 @@ htmlcov/
 .idea/
 .vscode/
 .DS_Store
+
+# Flatpak build cache
+.flatpak-builder/
+fp-repo/
+fp-build-dir/

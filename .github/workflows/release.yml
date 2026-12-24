@@ -1,7 +1,8 @@
 name: Release
 
-# Builds the .deb, source tarball and AppImage when a v* tag is pushed and
-# attaches them (plus SHA256SUMS.txt) to the GitHub Release for that tag.
+# Builds the .deb, source tarball, AppImage and Flatpak bundle when a v* tag is
+# pushed and attaches them (plus SHA256SUMS.txt) to the GitHub Release for that tag.
+# A manual workflow_dispatch run builds and verifies everything but does not publish.
 on:
   push:
     tags: ["v*"]
@@ -11,6 +12,8 @@ permissions:
   contents: write
 
 jobs:
+  # .deb, source tarball and AppImage on Ubuntu 22.04 so the AppImage stays
+  # compatible with older glibc versions.
   build:
     runs-on: ubuntu-22.04
     steps:
@@ -50,6 +53,7 @@ jobs:
           "./$APP" --appimage-extract-and-run --help
           "./$APP" --appimage-extract-and-run --version
           sha256sum -c SHA256SUMS.txt
+          rm -f SHA256SUMS.txt
           ls -la
 
       - name: Upload build artifacts
@@ -57,9 +61,80 @@ jobs:
         with:
           name: snaptray-release-files
           path: release-files/*
+          if-no-files-found: error
+
+  build-flatpak:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read version
+        id: version
+        run: |
+          VERSION=$(python3 -c 'import re,pathlib; print(re.search(r"^__version__\s*=\s*[\x22\x27]([^\x22\x27]+)", pathlib.Path("snaptray/__init__.py").read_text(), re.M).group(1))')
+          echo "SnapTray version: $VERSION"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Install Flatpak and the Freedesktop 25.08 runtime/SDK
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y flatpak flatpak-builder
+          flatpak --version
+          flatpak-builder --version
+          sudo flatpak remote-add --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
+          sudo flatpak install -y --noninteractive flathub org.freedesktop.Platform//25.08 org.freedesktop.Sdk//25.08
+
+      - name: Build Flatpak
+        run: |
+          flatpak-builder --user --disable-rofiles-fuse --default-branch=stable --force-clean --repo=fp-repo fp-build-dir \
+            packaging/flatpak/io.github.jpalmercht_create.SnapTray.yml
+
+      - name: Export Flatpak bundle
+        run: |
+          VERSION="${{ steps.version.outputs.version }}"
+          mkdir -p flatpak-files
+          flatpak build-bundle --runtime-repo=https://flathub.org/repo/flathub.flatpakrepo fp-repo \
+            "flatpak-files/SnapTray-${VERSION}-x86_64.flatpak" io.github.jpalmercht_create.SnapTray stable
+          ls -la flatpak-files
+
+      - name: Smoke-test Flatpak bundle
+        run: |
+          VERSION="${{ steps.version.outputs.version }}"
+          sudo flatpak install -y --noninteractive "flatpak-files/SnapTray-${VERSION}-x86_64.flatpak"
+          OUT=$(sudo flatpak run --command=snaptray io.github.jpalmercht_create.SnapTray --version)
+          echo "$OUT"
+          echo "$OUT" | grep -q "$VERSION"
+
+      - name: Upload Flatpak bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: snaptray-flatpak
+          path: flatpak-files/*.flatpak
+          if-no-files-found: error
+
+  publish:
+    needs: [build, build-flatpak]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-files
+          merge-multiple: true
+
+      - name: Generate and verify SHA256SUMS.txt
+        run: |
+          cd release-files
+          ls -la
+          rm -f SHA256SUMS.txt
+          test "$(ls -1 | wc -l)" -eq 4
+          ls snaptray_*_all.deb snaptray-*-linux.tar.gz SnapTray-*-x86_64.AppImage SnapTray-*-x86_64.flatpak
+          sha256sum snaptray_*_all.deb snaptray-*-linux.tar.gz SnapTray-*-x86_64.AppImage SnapTray-*-x86_64.flatpak > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
 
       - name: Attach files to the GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
