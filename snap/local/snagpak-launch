@@ -1,0 +1,25 @@
+#!/bin/sh
+# SnagPak snap launcher.
+set -e
+
+TRIPLET="${SNAP_LAUNCHER_ARCH_TRIPLET:-$(uname -m)-linux-gnu}"
+
+# Distro PyQt6 lives in dist-packages; SnagPak itself is copied to $SNAP/lib/snagpak.
+export PYTHONPATH="$SNAP/lib/snagpak:$SNAP/usr/lib/python3/dist-packages${PYTHONPATH:+:$PYTHONPATH}"
+export PYTHONNOUSERSITE=1
+
+# Qt platform / image-format plugins from the staged system Qt 6 (xcb, wayland,
+# wayland-egl, svg, ...). The gnome desktop-launch chain picks wayland-egl on
+# Wayland sessions; on X11 Qt falls back to xcb.
+if [ -d "$SNAP/usr/lib/$TRIPLET/qt6/plugins" ]; then
+  export QT_PLUGIN_PATH="$SNAP/usr/lib/$TRIPLET/qt6/plugins${QT_PLUGIN_PATH:+:$QT_PLUGIN_PATH}"
+fi
+
+# snapd rewrites HOME to ~/snap/snagpak/<rev>. SnagPak stores its library and
+# settings in ~/Pictures/SnagPak, so point it at the real home folder (allowed
+# by the "home" plug). SNAGPAK_DATA_DIR set by the user still wins.
+if [ -z "$SNAGPAK_DATA_DIR" ] && [ -n "$SNAP_REAL_HOME" ]; then
+  export SNAGPAK_DATA_DIR="$SNAP_REAL_HOME/Pictures/SnagPak"
+fi
+
+exec python3 -m snagpak "$@"

@@ -212,6 +212,12 @@ def gnome_print_screen_commands(command: str | None = None, binding: str = "Prin
         if any(ch.isspace() for ch in snagpak_bin):
             import shlex
             snagpak_bin = shlex.quote(snagpak_bin)
+    if command is None and not appimage and os.environ.get("SNAP") and os.environ.get("SNAP_NAME"):
+        # Running from the snap: inside the sandbox the snagpak command resolves
+        # to a path under /snap/snagpak/<rev>/ that GNOME cannot execute.
+        # GNOME must launch the host-visible snap command instead.
+        snap_name = os.environ.get("SNAP_INSTANCE_NAME") or os.environ.get("SNAP_NAME") or "snagpak"
+        snagpak_bin = f"/snap/bin/{snap_name}"
     cmd = command or f"{snagpak_bin} --capture region"
     slot = "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/snagpak/"
     schema = f"org.gnome.settings-daemon.plugins.media-keys.custom-keybinding:{slot}"

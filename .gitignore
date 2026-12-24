@@ -32,3 +32,6 @@ htmlcov/
 .flatpak-builder/
 fp-repo/
 fp-build-dir/
+
+# Snap
+*.snap

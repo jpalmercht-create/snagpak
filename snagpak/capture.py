@@ -36,6 +36,21 @@ def is_flatpak() -> bool:
     return os.path.exists("/.flatpak-info")
 
 
+def is_snap() -> bool:
+    """True when SnagPak runs inside a snap sandbox."""
+    return bool(os.environ.get("SNAP")) and bool(os.environ.get("SNAP_NAME"))
+
+
+def is_sandboxed() -> bool:
+    """True inside a Flatpak or snap sandbox.
+
+    Sandboxed builds cannot write the portal PermissionStore directly, so silent
+    portal screenshots may need GNOME's one-time permission dialog, which is only
+    shown while the SnagPak window is focused (see MainWindow).
+    """
+    return is_flatpak() or is_snap()
+
+
 class CaptureError(RuntimeError):
     pass
 

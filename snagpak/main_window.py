@@ -12,7 +12,7 @@ from .qt import (QApplication, QComboBox, QFileDialog, QInputDialog, QLabel,
 from . import APP_NAME, __version__
 from .canvas import copy_image_to_clipboard
 from .capture import (CaptureCancelled, CaptureEngine, CaptureError, _looks_blank,
-                             grab_fullscreen_silent, is_flatpak, session_info)
+                             grab_fullscreen_silent, is_flatpak, is_snap, session_info)
 from .region_overlay import RegionCaptureOverlay, virtual_desktop_geometry
 from .config import Settings
 from .editor import EditorWidget
@@ -312,7 +312,7 @@ class MainWindow(QMainWindow):
         discarded. Returns False when the user cancelled/denied the dialog."""
         if mode not in ("region", "fullscreen"):
             return True
-        if not is_flatpak():
+        if not self._is_sandboxed():
             return True
         if getattr(self.settings, "flatpak_portal_granted", False):
             return True
@@ -347,8 +347,13 @@ class MainWindow(QMainWindow):
         del img  # discard the priming frame (SnagPak's own window is in it)
         return True
 
+    @staticmethod
+    def _is_sandboxed() -> bool:
+        """Flatpak or snap. Looked up through is_flatpak so tests can monkeypatch it."""
+        return is_flatpak() or is_snap()
+
     def _set_flatpak_portal_granted(self, value: bool) -> None:
-        if not is_flatpak():
+        if not self._is_sandboxed():
             return
         if bool(getattr(self.settings, "flatpak_portal_granted", False)) == bool(value):
             return
@@ -419,7 +424,7 @@ class MainWindow(QMainWindow):
             full, backend = grab_fullscreen_silent(self.engine)
             if full is not None and not full.isNull() and backend == "portal":
                 self._set_flatpak_portal_granted(True)
-            elif is_flatpak() and self._silent_portal_refused():
+            elif self._is_sandboxed() and self._silent_portal_refused():
                 # Permission revoked (e.g. in GNOME Settings): re-prompt on the next focused capture.
                 self._set_flatpak_portal_granted(False)
             if (full is None or full.isNull()) and self._sandboxed_permission_needed():
@@ -438,7 +443,7 @@ class MainWindow(QMainWindow):
             self._restore_after_cancel()
             return
         except CaptureError as e:
-            if is_flatpak() and "portal response code 2" in str(e):
+            if self._is_sandboxed() and "portal response code 2" in str(e):
                 self._set_flatpak_portal_granted(False)
             QMessageBox.warning(self, "Capture failed", str(e))
         if (img is not None and not img.isNull() and mode == "fullscreen"
