@@ -1,4 +1,4 @@
-# Publishing SnapTray 3.4.0 on GitHub
+# Publishing SnapTray 3.4.1 on GitHub
 
 This guide walks through putting SnapTray on GitHub and publishing the release files. Every command is plain copy-paste. The links below already point at the `jpalmercht-create` GitHub account; if you publish under a different account, replace `jpalmercht-create` with your GitHub username.
 
@@ -17,7 +17,7 @@ You need `git` and, optionally, the GitHub CLI (`gh`). If you don't have a GitHu
 If you downloaded the release archive, extract it first:
 
 ```bash
-tar -xzf snaptray-3.4.0-linux.tar.gz
+tar -xzf snaptray-3.4.1-linux.tar.gz
 cd snaptray
 ```
 
@@ -39,8 +39,8 @@ GitHub may ask you to sign in when you push. The **Actions** tab on GitHub will 
 ## 3. Tag the release
 
 ```bash
-git tag -a v3.4.0 -m "SnapTray 3.4.0"
-git push origin v3.4.0
+git tag -a v3.4.1 -m "SnapTray 3.4.1"
+git push origin v3.4.1
 ```
 
 ## 4. Publish the GitHub Release
@@ -48,23 +48,23 @@ git push origin v3.4.0
 ### With the GitHub CLI
 
 ```bash
-gh release create v3.4.0 \
-  snaptray_3.4.0_all.deb \
-  snaptray-3.4.0-linux.tar.gz \
+gh release create v3.4.1 \
+  snaptray_3.4.1_all.deb \
+  snaptray-3.4.1-linux.tar.gz \
   SHA256SUMS.txt \
-  --title "SnapTray 3.4.0" \
+  --title "SnapTray 3.4.1" \
   --notes "Initial public open-source release of SnapTray, a screen capture, annotation and library tool for Linux (Wayland and X11)."
 ```
 
 ### In the browser
 
 1. Open `https://github.com/jpalmercht-create/snaptray/releases/new`
-2. Click **Choose a tag** and pick `v3.4.0`.
-3. Release title: `SnapTray 3.4.0`
+2. Click **Choose a tag** and pick `v3.4.1`.
+3. Release title: `SnapTray 3.4.1`
 4. Description: `Initial public open-source release of SnapTray, a screen capture, annotation and library tool for Linux (Wayland and X11).`
 5. Drag these three files into the **Attach binaries** box:
-   - `snaptray_3.4.0_all.deb`
-   - `snaptray-3.4.0-linux.tar.gz`
+   - `snaptray_3.4.1_all.deb`
+   - `snaptray-3.4.1-linux.tar.gz`
    - `SHA256SUMS.txt`
 6. Click **Publish release**.
 

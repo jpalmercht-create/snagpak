@@ -8,13 +8,13 @@ import math
 import uuid
 import random
 
-from PyQt6.QtCore import (QBuffer, QByteArray, QEvent, QIODevice, QMimeData, QPointF, QRect,
+from PyQt6.QtCore import (QBuffer, QByteArray, QEvent, QIODevice, QMimeData, QObject, QPointF, QRect,
                           QRectF, Qt, QTimer, pyqtSignal)
 from PyQt6.QtGui import (QBrush, QColor, QImage, QKeySequence, QPainter, QPainterPath, QPen,
                          QPixmap, QUndoCommand, QUndoStack)
 from PyQt6.QtWidgets import (QApplication, QGraphicsItem, QGraphicsPixmapItem, QGraphicsRectItem,
                              QGraphicsScene, QGraphicsSimpleTextItem, QGraphicsView, QLineEdit,
-                             QMenu, QStyleOptionGraphicsItem)
+                             QMenu, QStyleOptionGraphicsItem, QWidget)
 
 from . import effects
 from .hover_box import HoverEditPopup
@@ -517,7 +517,7 @@ class CanvasScene(QGraphicsScene):
             "shape_width": 4.0, "shape_shadow": False, "shape_line_style": "solid",
             "callout_style": "rounded", "callout_stroke": "#FFE53935", "callout_width": 3.0,
             "callout_shadow": False, "callout_text_color": "#FF202124",
-            "callout_font_family": "Sans Serif", "callout_font_size": 18, "callout_bold": False,
+            "callout_font_family": "Sans Serif", "callout_font_size": 18, "callout_bold": False, "callout_italic": False, "callout_underline": False,
             "step_shape": "circle", "step_fill": "#FFE53935", "step_border_color": "#FFFFFFFF",
             "step_border_width": 2.0, "step_font_family": "Sans Serif", "step_font_size": 20,
             "step_shadow": False, "step_text_color": "#FFFFFFFF", "step_size": 38.0,
@@ -659,6 +659,8 @@ class CanvasScene(QGraphicsScene):
             df["step_text_color"] = d.get("text_color", df.get("step_text_color", "#FFFFFFFF"))
             df["step_shadow"] = bool(d.get("shadow", df["step_shadow"]))
             df["step_bold"] = bool(d.get("bold", df.get("step_bold", True)))
+            df["step_italic"] = bool(d.get("italic", df.get("step_italic", False)))
+            df["step_underline"] = bool(d.get("underline", df.get("step_underline", False)))
             if d.get("rect"):
                 df["step_size"] = float(max(d["rect"][2], d["rect"][3]))
         elif k == "arrow":
@@ -684,6 +686,8 @@ class CanvasScene(QGraphicsScene):
             df["callout_font_family"] = d.get("font_family", df["callout_font_family"])
             df["callout_font_size"] = int(d.get("font_size", df["callout_font_size"]))
             df["callout_bold"] = bool(d.get("bold", df["callout_bold"]))
+            df["callout_italic"] = bool(d.get("italic", df.get("callout_italic", False)))
+            df["callout_underline"] = bool(d.get("underline", df.get("callout_underline", False)))
             if d.get("rect"):
                 df["callout_w"] = float(d["rect"][2])
                 df["callout_h"] = float(d["rect"][3])
@@ -922,7 +926,11 @@ class CanvasScene(QGraphicsScene):
             it.font_family = df.get("callout_font_family", df["font_family"])
             it.font_size = int(df.get("callout_font_size", df["font_size"]))
             it.bold = bool(df.get("callout_bold", False))
+            it.italic = bool(df.get("callout_italic", False))
+            it.underline = bool(df.get("callout_underline", False))
             it.rect = QRectF(0, 0, float(df.get("callout_w", 200.0)), float(df.get("callout_h", 88.0)))
+            if "callout_text" in df:
+                it.text = str(df["callout_text"])
         elif it.is_shape:
             it.stroke = QColor(df.get("shape_stroke", df["stroke"]))
             it.fill = QColor(df.get("shape_fill", df["fill"]))
@@ -961,6 +969,8 @@ class CanvasScene(QGraphicsScene):
             dia = float(df.get("step_size") or max(34.0, float(it.font_size) * 1.9))
             it.rect = QRectF(0, 0, dia, dia)
             it.bold = bool(df.get("step_bold", True))
+            it.italic = bool(df.get("step_italic", False))
+            it.underline = bool(df.get("step_underline", False))
 
         it.setPos(x, y)
         it.setZValue(self.next_z())
@@ -1289,10 +1299,30 @@ class CanvasScene(QGraphicsScene):
                 return it
         return None
 
+    def _inline_click_on_edited_item(self, pos: QPointF) -> bool:
+        view = self.views()[0] if self.views() else None
+        uid = getattr(view, "_inline_uid", None)
+        if uid is None:
+            return False
+        for it in self.items(pos):
+            if isinstance(it, AnnotationItem) and it.uid == uid:
+                return True
+        it = self.item_by_uid(uid)
+        return it is not None and it.isSelected() and any(
+            h is it for h in self.items(pos))
+
     def mousePressEvent(self, e):
         if e.button() != Qt.MouseButton.LeftButton:
             return super().mousePressEvent(e)
         pos = e.scenePos()
+        view = self.views()[0] if self.views() else None
+        if view is not None and getattr(view, "_inline_editor", None) is not None:
+            if self._inline_click_on_edited_item(pos):
+                # Clicking the element being edited keeps the inline editor open.
+                e.accept()
+                return
+            # Clicking the canvas away from the edited element ends inline editing.
+            view._finish_inline_edit(commit=True)
         self._select_like_press = False
         if self.tool not in ("erase", "cutout", "crop", "fill"):
             # v3.3 rule 2: if something is selected, the first click on empty canvas only
@@ -1331,6 +1361,22 @@ class CanvasScene(QGraphicsScene):
                 self._flat_points = [pos]
                 self._flat_seed = random.randint(1, 10_000_000)
                 self._preview_flat_draw()
+                e.accept()
+                return
+            # Float Draw: pressing on an existing floating element (or one of its
+            # resize handles) selects / moves / resizes it, like every other tool,
+            # instead of starting a new stroke on top of it.
+            existing = self._annotation_at(pos)
+            if existing is not None:
+                self._select_like_press = True
+                if not existing.isSelected():
+                    self.clearSelection()
+                    existing.setSelected(True)
+                self.item_hovered.emit(existing)
+                super().mousePressEvent(e)
+                self._press_index = self.undo_stack.index()
+                self._press_state = {i.uid: i.to_dict() for i in self.selected_annotations()}
+                self.item_activated.emit(existing.uid)
                 e.accept()
                 return
             d = self.new_item_dict("freehand", pos.x(), pos.y(), points=[[0.0, 0.0]])
@@ -1617,6 +1663,48 @@ class CanvasScene(QGraphicsScene):
         super().keyPressEvent(e)
 
 
+class _AppClickDispatcher(QObject):
+    """Routes application mouse presses to live CanvasViews that are inline-editing."""
+
+    def __init__(self):
+        super().__init__()
+        self._views: list = []
+
+    def register(self, view):
+        import weakref
+        self._views = [r for r in self._views if r() is not None]
+        if not any(r() is view for r in self._views):
+            self._views.append(weakref.ref(view))
+
+    def eventFilter(self, obj, ev):
+        try:
+            if ev.type() == QEvent.Type.MouseButtonPress:
+                for r in list(self._views):
+                    v = r()
+                    if v is None:
+                        continue
+                    try:
+                        v.handle_app_mouse_press(obj, ev)
+                    except (RuntimeError, AttributeError):
+                        pass
+        except Exception:
+            pass
+        return False
+
+
+_APP_CLICK_DISPATCHER = None
+
+
+def _app_click_dispatcher():
+    global _APP_CLICK_DISPATCHER
+    if _APP_CLICK_DISPATCHER is None:
+        _APP_CLICK_DISPATCHER = _AppClickDispatcher()
+        app = QApplication.instance()
+        if app is not None:
+            app.installEventFilter(_APP_CLICK_DISPATCHER)
+    return _APP_CLICK_DISPATCHER
+
+
 class CanvasView(QGraphicsView):
     zoom_changed = pyqtSignal(float)
 
@@ -1699,6 +1787,21 @@ class CanvasView(QGraphicsView):
         self.viewport().setCursor(Qt.CursorShape.ArrowCursor if tool == "select" else Qt.CursorShape.CrossCursor)
 
     def _on_item_hovered(self, item):
+        sc = self.scene()
+        sel = []
+        if sc is not None:
+            try:
+                sel = sc.selected_annotations()
+            except RuntimeError:
+                sel = []
+        if sel:
+            # Something is selected: keep ITS edit box open; hovering other items
+            # (or leaving) never switches or hides it until the selection is cleared.
+            keep = sel[0]
+            pop = self.hover_popup
+            if pop.item_uid != keep.uid or not pop.isVisible():
+                pop.pin_for_item(keep)
+            return
         if item is None:
             self.hover_popup.schedule_hide()
         else:
@@ -1786,7 +1889,14 @@ class CanvasView(QGraphicsView):
         self._style_inline_editor(ed, it)
         ed.setGeometry(int(x), int(y), int(w), int(h))
         ed.returnPressed.connect(lambda: self._finish_inline_edit(commit=True))
+        parent_editor = self.parent()
+        if hasattr(parent_editor, "sync_inline_text"):
+            ed.textEdited.connect(lambda t, u=uid, pe=parent_editor: pe.sync_inline_text(u, t))
         ed.installEventFilter(self)
+        app = QApplication.instance()
+        if app is not None and not getattr(self, "_app_filter_installed", False):
+            _app_click_dispatcher().register(self)
+            self._app_filter_installed = True
         ed.show()
         ed.setFocus()
         self._inline_editor = ed
@@ -1812,15 +1922,55 @@ class CanvasView(QGraphicsView):
                 return False
         return super().eventFilter(obj, ev)
 
+    def _belongs_to_edit_ui(self, w) -> bool:
+        """True if widget *w* is part of the inline editor, the floating edit box,
+        or a popup / dialog opened from them (colour menu, colour dialog, combo popup...)."""
+        if w is None:
+            return False
+        if w is self._inline_editor or self.hover_popup.contains_widget(w)                 or w is self.hover_popup or self.hover_popup.isAncestorOf(w):
+            return True
+        if w is self or w is self.viewport() or self.isAncestorOf(w):
+            return False
+        top = w.window()
+        if top is None:
+            return False
+        if top.windowType() in (Qt.WindowType.Popup, Qt.WindowType.ToolTip):
+            return True
+        parent = top.parentWidget()
+        while parent is not None:
+            if parent is self.hover_popup or self.hover_popup.isAncestorOf(parent)                     or parent is self._inline_editor or parent is self or self.isAncestorOf(parent):
+                return True
+            parent = parent.parentWidget()
+        return bool(top.isModal())
+
     def _check_inline_focus(self):
+        # Focus moving into the floating edit box (or a menu / dialog it opened)
+        # must never end inline editing. Ending is driven by explicit actions:
+        # Enter, Escape, or a click on the canvas away from the edited element.
         if self._inline_editor is None:
             return
         fw = QApplication.focusWidget()
         if fw is self._inline_editor:
             return
-        if self.hover_popup.contains_widget(fw) or QApplication.activePopupWidget() is not None or QApplication.activeModalWidget() is not None:
+        if self._belongs_to_edit_ui(fw) or QApplication.activePopupWidget() is not None                 or QApplication.activeModalWidget() is not None:
             return
+
+    def _app_click_outside(self, w) -> None:
+        if self._inline_editor is None or w is None:
+            return
+        if self._belongs_to_edit_ui(w):
+            return
+        if w is self.viewport() or w is self:
+            return   # canvas clicks are handled by CanvasScene.mousePressEvent
+        top = w.window()
+        if top is not None and top is not self.window() and not self.window().isAncestorOf(w):
+            return   # a different top-level window (e.g. a dialog) - leave editing alone
         self._finish_inline_edit(commit=True)
+
+    def handle_app_mouse_press(self, obj, ev):
+        if self._inline_editor is not None and ev.type() == QEvent.Type.MouseButtonPress                 and obj is not self._inline_editor and isinstance(obj, QWidget):
+            self._app_click_outside(obj)
+        return super().eventFilter(obj, ev)
 
     def _finish_inline_edit(self, commit: bool = True):
         ed, uid = self._inline_editor, self._inline_uid
@@ -1838,6 +1988,10 @@ class CanvasView(QGraphicsView):
         if commit and sc is not None and uid is not None:
             sc.set_item_text(uid, text)
         self.hover_popup.unlock()
+        parent_editor = self.parent()
+        if hasattr(parent_editor, "_sync_callout_text_field"):
+            parent_editor._sync_callout_text_field()
+            parent_editor._sync_step_text_field()
         it = sc.item_by_uid(uid) if sc is not None and uid is not None else None
         if it is not None and it.scene() is sc and it.isSelected():
             # still selected: keep the (shape-mode) edit box pinned open

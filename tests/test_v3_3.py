@@ -96,7 +96,7 @@ def item_point(it):
 
 
 def test_version_is_3_3_0():
-    assert snaptray.__version__ in ("3.3.0", "3.4.0")
+    assert snaptray.__version__ in ("3.3.0", "3.4.0", "3.4.1")
 
 
 # ============================================ 1. selecting pins edit box, switches tool, syncs bar

@@ -3,5 +3,5 @@
 Inspired by the classic "capture -> annotate -> library" workflow. MIT licensed.
 """
 
-__version__ = "3.4.0"
+__version__ = "3.4.1"
 APP_NAME = "SnapTray"

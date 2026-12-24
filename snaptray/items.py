@@ -501,13 +501,19 @@ class FreehandItem(AnnotationItem):
         return rect_handle_points(self.content_rect())
 
     def move_handle(self, key, p, shift=False):
-        old = self.content_rect()
-        new = move_rect_handle(old, key, p, min_size=8.0)
-        sx = new.width() / max(1.0, old.width())
-        sy = new.height() / max(1.0, old.height())
+        old = self.content_rect().normalized()
+        new = move_rect_handle(old, key, p, min_size=8.0).normalized()
+        # Degenerate strokes (perfectly straight horizontal / vertical lines, dots)
+        # have no extent on one axis; keep that axis unscaled and re-centre it.
+        sx = new.width() / old.width() if old.width() > 1e-6 else 1.0
+        sy = new.height() / old.height() if old.height() > 1e-6 else 1.0
+        ocx, ocy = old.center().x(), old.center().y()
+        ncx, ncy = new.center().x(), new.center().y()
         self.points = [
-            QPointF(new.left() + (pt.x() - old.left()) * sx,
-                    new.top() + (pt.y() - old.top()) * sy)
+            QPointF(ncx + (pt.x() - ocx) * sx if old.width() <= 1e-6
+                    else new.left() + (pt.x() - old.left()) * sx,
+                    ncy + (pt.y() - ocy) * sy if old.height() <= 1e-6
+                    else new.top() + (pt.y() - old.top()) * sy)
             for pt in self.points
         ]
 
@@ -524,7 +530,12 @@ class FreehandItem(AnnotationItem):
         pad = self.pen_width * 2.0 if self.texture in ("spray_fine", "spray_heavy") else self.pen_width
         stroker.setWidth(max(14.0, pad + 8.0))
         stroker.setCapStyle(Qt.PenCapStyle.RoundCap)
-        return stroker.createStroke(path)
+        stroked = stroker.createStroke(path)
+        # The whole bounding box (the selection box) is grabbable, so the drawing can
+        # be hovered / clicked / dragged from anywhere inside its box, not only on the ink.
+        stroked.setFillRule(Qt.FillRule.WindingFill)
+        stroked.addRect(self.content_rect().normalized())
+        return stroked
 
     def paint_content(self, p):
         paint_freehand_stroke(p, self.points, self.stroke, self.pen_width, self.texture, self.seed)
@@ -583,6 +594,8 @@ class RectItem(AnnotationItem):
     def make_font(self) -> QFont:
         f = super().make_font()
         f.setBold(self.bold)
+        f.setItalic(bool(getattr(self, "italic", False)))
+        f.setUnderline(bool(getattr(self, "underline", False)))
         return f
 
     def _paint_shape_text(self, p: QPainter):
@@ -698,18 +711,26 @@ class CalloutItem(RectItem):
         self.fill = QColor("#FFFFFF")
         self.pen_width = 3.0
         self.callout_style = "rounded"
+        self.italic = False
+        self.underline = False
         self.tail = QPointF(self.rect.left() + self.rect.width() * 0.25, self.rect.bottom() + 45)
 
     def geometry(self):
         d = super().geometry()
         d["tail"] = [self.tail.x(), self.tail.y()]
         d["callout_style"] = self.callout_style
+        d["italic"] = bool(self.italic)
+        d["underline"] = bool(self.underline)
         return d
 
     def set_geometry(self, d):
         super().set_geometry(d)
         if "callout_style" in d and d["callout_style"] in CALLOUT_STYLES:
             self.callout_style = d["callout_style"]
+        if "italic" in d:
+            self.italic = bool(d["italic"])
+        if "underline" in d:
+            self.underline = bool(d["underline"])
         if "tail" in d:
             self.tail = QPointF(float(d["tail"][0]), float(d["tail"][1]))
         else:
@@ -940,11 +961,15 @@ class StepItem(RectItem):
         self.step_shape = "circle"
         self.font_size = 20
         self.bold = True
+        self.italic = False
+        self.underline = False
 
     def geometry(self):
         d = super().geometry()
         d["number"] = int(self.number)
         d["step_shape"] = self.step_shape
+        d["italic"] = bool(self.italic)
+        d["underline"] = bool(self.underline)
         return d
 
     def set_geometry(self, d):
@@ -955,6 +980,10 @@ class StepItem(RectItem):
                 self.text = str(self.number)
         if "step_shape" in d and d["step_shape"] in STEP_SHAPES:
             self.step_shape = d["step_shape"]
+        if "italic" in d:
+            self.italic = bool(d["italic"])
+        if "underline" in d:
+            self.underline = bool(d["underline"])
 
     def move_handle(self, key, p, shift=False):
         r = move_rect_handle(self.rect, key, p, min_size=18)
@@ -969,6 +998,12 @@ class StepItem(RectItem):
         else:
             r.setBottom(r.top() + side)
         self.rect = r
+
+    def make_font(self) -> QFont:
+        f = super().make_font()
+        f.setItalic(bool(self.italic))
+        f.setUnderline(bool(self.underline))
+        return f
 
     def set_drag_geometry(self, a, b, shift=False):
         super().set_drag_geometry(a, b, True)
@@ -1011,6 +1046,8 @@ class StepItem(RectItem):
         p.drawPath(self._shape_path())
         f = QFont(self.font_family)
         f.setBold(bool(self.bold))
+        f.setItalic(bool(self.italic))
+        f.setUnderline(bool(self.underline))
         display = self.text
         px = max(8, int(self.font_size))
         if len(display) > 2:

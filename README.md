@@ -40,10 +40,10 @@
 
 ### Debian / Ubuntu / Linux Mint / Pop!_OS (.deb)
 
-Download `snaptray_3.4.0_all.deb` from the [Releases](https://github.com/jpalmercht-create/snaptray/releases) page, then:
+Download `snaptray_3.4.1_all.deb` from the [Releases](https://github.com/jpalmercht-create/snaptray/releases) page, then:
 
 ```bash
-sudo apt install ./snaptray_3.4.0_all.deb
+sudo apt install ./snaptray_3.4.1_all.deb
 snaptray
 ```
 
@@ -51,10 +51,10 @@ To remove it: `sudo apt remove snaptray`
 
 ### Universal installer (Ubuntu, Fedora, Arch, openSUSE and others)
 
-Download and extract `snaptray-3.4.0-linux.tar.gz` from the [Releases](https://github.com/jpalmercht-create/snaptray/releases) page, then:
+Download and extract `snaptray-3.4.1-linux.tar.gz` from the [Releases](https://github.com/jpalmercht-create/snaptray/releases) page, then:
 
 ```bash
-tar -xzf snaptray-3.4.0-linux.tar.gz
+tar -xzf snaptray-3.4.1-linux.tar.gz
 cd snaptray
 ./install.sh --venv
 ~/.local/bin/snaptray

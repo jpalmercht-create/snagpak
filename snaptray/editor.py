@@ -722,6 +722,27 @@ class EditorWidget(QWidget):
         self.callout_text_btn.color_changed.connect(
             lambda c: self._set_opt({"callout_text_color": color_to_str(c)}, ("callout",), {"text_color": color_to_str(c)}))
         l.addWidget(self.callout_text_btn)
+        self.callout_bold_btn = _toggle_btn("B", s.callout_bold)
+        self.callout_bold_btn.setToolTip("Bold")
+        self.callout_bold_btn.toggled.connect(lambda v: self._set_opt({"callout_bold": bool(v)}, ("callout",), {"bold": bool(v)}))
+        l.addWidget(self.callout_bold_btn)
+        self.callout_italic_btn = _toggle_btn("I", s.callout_italic)
+        self.callout_italic_btn.setToolTip("Italic")
+        self.callout_italic_btn.toggled.connect(lambda v: self._set_opt({"callout_italic": bool(v)}, ("callout",), {"italic": bool(v)}))
+        l.addWidget(self.callout_italic_btn)
+        self.callout_under_btn = _toggle_btn("U", s.callout_underline)
+        self.callout_under_btn.setToolTip("Underline")
+        self.callout_under_btn.toggled.connect(lambda v: self._set_opt({"callout_underline": bool(v)}, ("callout",), {"underline": bool(v)}))
+        l.addWidget(self.callout_under_btn)
+        l.addWidget(QLabel("Text"))
+        self.callout_text_edit = QLineEdit()
+        self.callout_text_edit.setMinimumWidth(120)
+        self.callout_text_edit.setMaximumWidth(200)
+        self.callout_text_edit.setToolTip(
+            "Text inside the selected Callout; with no Callout selected, the default text for new Callouts")
+        self.callout_text_edit.textEdited.connect(self._on_callout_text_edited)
+        l.addWidget(self.callout_text_edit)
+        self._sync_callout_text_field()
         self._add_page("callout", w, l)
 
         # ---- Text
@@ -841,6 +862,18 @@ class EditorWidget(QWidget):
         self.step_text_btn.color_changed.connect(
             lambda c: self._set_opt({"step_text_color": color_to_str(c)}, ("step",), {"text_color": color_to_str(c)}))
         l.addWidget(self.step_text_btn)
+        self.step_bold_btn = _toggle_btn("B", s.step_bold)
+        self.step_bold_btn.setToolTip("Bold")
+        self.step_bold_btn.toggled.connect(lambda v: self._set_opt({"step_bold": bool(v)}, ("step",), {"bold": bool(v)}))
+        l.addWidget(self.step_bold_btn)
+        self.step_italic_btn = _toggle_btn("I", s.step_italic)
+        self.step_italic_btn.setToolTip("Italic")
+        self.step_italic_btn.toggled.connect(lambda v: self._set_opt({"step_italic": bool(v)}, ("step",), {"italic": bool(v)}))
+        l.addWidget(self.step_italic_btn)
+        self.step_under_btn = _toggle_btn("U", s.step_underline)
+        self.step_under_btn.setToolTip("Underline")
+        self.step_under_btn.toggled.connect(lambda v: self._set_opt({"step_underline": bool(v)}, ("step",), {"underline": bool(v)}))
+        l.addWidget(self.step_under_btn)
         l.addWidget(QLabel("Text"))
         self.step_text_edit = QLineEdit()
         self.step_text_edit.setMaximumWidth(90)
@@ -1042,6 +1075,8 @@ class EditorWidget(QWidget):
             self.callout_font_combo.blockSignals(True); self.callout_font_combo.setCurrentText(s.callout_font_family)
             self.callout_font_combo.blockSignals(False)
             spin(self.callout_font_spin, s.callout_font_size); color(self.callout_text_btn, s.callout_text_color)
+            check(self.callout_bold_btn, s.callout_bold); check(self.callout_italic_btn, s.callout_italic)
+            check(self.callout_under_btn, s.callout_underline)
             # Text
             self.font_combo.blockSignals(True); self.font_combo.setCurrentText(s.font_family); self.font_combo.blockSignals(False)
             spin(self.font_spin, s.font_size); color(self.text_color_btn, s.text_color)
@@ -1066,6 +1101,8 @@ class EditorWidget(QWidget):
             self.step_font_combo.blockSignals(True); self.step_font_combo.setCurrentText(s.step_font_family)
             self.step_font_combo.blockSignals(False)
             spin(self.step_font_spin, s.step_font_size); color(self.step_text_btn, s.step_text_color)
+            check(self.step_bold_btn, s.step_bold); check(self.step_italic_btn, s.step_italic)
+            check(self.step_under_btn, s.step_underline)
         finally:
             self._ctx_syncing = False
 
@@ -1328,7 +1365,10 @@ class EditorWidget(QWidget):
             sc.undo_stack.setClean()
             sc.undo_stack.indexChanged.connect(lambda _i: self._on_changed())
             sc.document_changed.connect(lambda: self._sync_step_text_field())
+            sc.document_changed.connect(lambda: self._sync_callout_text_field())
             sc.document_changed.connect(lambda: self._sync_insert_controls())
+            sc.document_changed.connect(lambda: self._sync_text_style_views())
+            sc.document_changed.connect(lambda: self._on_selection_for_bar())
             sc.defaults_changed.connect(self._on_scene_defaults_changed)
             sc.tool_changed.connect(self._on_tool_changed)
             sc.selectionChanged.connect(self._sync_enabled)
@@ -1350,6 +1390,13 @@ class EditorWidget(QWidget):
     def shutdown(self):
         """Detach all open documents (called when the window closes)."""
         self.view._finish_inline_edit(commit=False)
+        if getattr(self.view, "_app_filter_installed", False):
+            app = QApplication.instance()
+            from .canvas import _APP_CLICK_DISPATCHER
+            if _APP_CLICK_DISPATCHER is not None:
+                _APP_CLICK_DISPATCHER._views = [
+                    r for r in _APP_CLICK_DISPATCHER._views if r() is not None and r() is not self.view]
+            self.view._app_filter_installed = False
         self.view.hover_popup.hide_now()
         self.save_current()
         self._autosave.stop()
@@ -1401,6 +1448,7 @@ class EditorWidget(QWidget):
             self._sync_bar_from_item(sel[0])
         else:
             self._sync_step_text_field()
+            self._sync_callout_text_field()
 
     def _sync_bar_from_item(self, it):
         """Show the selected element's current settings in the editor bar."""
@@ -1411,6 +1459,8 @@ class EditorWidget(QWidget):
             df = {"step_shape": it.step_shape, "step_fill": d["fill"], "step_border_color": d["stroke"],
                   "step_border_width": d["width"], "step_font_family": d["font_family"],
                   "step_font_size": d["font_size"], "step_text_color": d["text_color"],
+                  "step_bold": bool(it.bold), "step_italic": bool(it.italic),
+                  "step_underline": bool(it.underline),
                   "step_shadow": d["shadow"], "step_size": float(max(it.rect.width(), it.rect.height()))}
         elif k == "arrow":
             df = {"arrow_color": d["stroke"], "arrow_width": d["width"], "arrow_line_style": it.line_style,
@@ -1428,7 +1478,8 @@ class EditorWidget(QWidget):
             df = {"callout_style": it.callout_style, "callout_stroke": d["stroke"], "callout_fill": d["fill"],
                   "callout_width": d["width"], "callout_shadow": d["shadow"], "callout_text_color": d["text_color"],
                   "callout_font_family": d["font_family"], "callout_font_size": d["font_size"],
-                  "callout_bold": bool(it.bold), "callout_w": float(it.rect.width()),
+                  "callout_bold": bool(it.bold), "callout_italic": bool(it.italic),
+                  "callout_underline": bool(it.underline), "callout_w": float(it.rect.width()),
                   "callout_h": float(it.rect.height())}
         elif k == "text":
             df = {"font_family": d["font_family"], "font_size": d["font_size"], "text_color": d["text_color"],
@@ -1446,6 +1497,7 @@ class EditorWidget(QWidget):
             setattr(self.settings, key, v)
         self._sync_context_controls()
         self._sync_step_text_field()
+        self._sync_callout_text_field()
         self._sync_insert_controls()
 
     def _selected_step(self):
@@ -1469,6 +1521,62 @@ class EditorWidget(QWidget):
         st = self._selected_step()
         if st is not None and self.scene is not None:
             self.scene.set_item_text(st.uid, text)
+
+    # ---- Callout "Text" field in the editor bar (two-way sync, like Step)
+    def _selected_callout(self):
+        sc = self.scene
+        if sc is None:
+            return None
+        sel = [i for i in sc.selected_annotations() if i.kind == "callout"]
+        return sel[0] if len(sel) == 1 else None
+
+    def _sync_callout_text_field(self):
+        if not hasattr(self, "callout_text_edit"):
+            return
+        co = self._selected_callout()
+        if co is not None:
+            text = co.text
+        elif self.scene is not None:
+            text = str(self.scene.defaults.get("callout_text", "Callout"))
+        else:
+            text = "Callout"
+        self.callout_text_edit.blockSignals(True)
+        if self.callout_text_edit.text() != text:
+            self.callout_text_edit.setText(text)
+        self.callout_text_edit.setPlaceholderText("Callout text")
+        self.callout_text_edit.blockSignals(False)
+
+    def _on_callout_text_edited(self, text: str):
+        if self.scene is None:
+            return
+        co = self._selected_callout()
+        if co is not None:
+            self.scene.set_item_text(co.uid, text)
+        else:
+            self.scene.defaults["callout_text"] = text
+
+    def _sync_text_style_views(self):
+        """Keep the inline text editor font and the floating box B/I/U buttons in sync."""
+        v = self.view
+        try:
+            if v._inline_editor is not None and self.scene is not None:
+                it = self.scene.item_by_uid(v._inline_uid)
+                if it is not None:
+                    v._style_inline_editor(v._inline_editor, it)
+            v.hover_popup.sync_style_buttons()
+        except RuntimeError:
+            pass
+
+    def sync_inline_text(self, uid: str, text: str):
+        """Live text typed in the inline canvas editor -> editor bar Text fields."""
+        it = self.scene.item_by_uid(uid) if self.scene is not None else None
+        if it is None:
+            return
+        field = self.step_text_edit if it.kind == "step" else self.callout_text_edit if it.kind == "callout" else None
+        if field is not None:
+            field.blockSignals(True)
+            field.setText(text)
+            field.blockSignals(False)
 
     def _on_item_created(self, uid):
         it = self.scene.item_by_uid(uid) if self.scene else None

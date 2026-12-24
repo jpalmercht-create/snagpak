@@ -103,6 +103,8 @@ class Settings:
     callout_font_family: str = "Sans Serif"
     callout_font_size: int = 18
     callout_bold: bool = False
+    callout_italic: bool = False
+    callout_underline: bool = False
     callout_w: float = 200.0
     callout_h: float = 88.0
 
@@ -113,6 +115,9 @@ class Settings:
     step_border_width: float = 2.0
     step_font_family: str = "Sans Serif"
     step_font_size: int = 20
+    step_bold: bool = True
+    step_italic: bool = False
+    step_underline: bool = False
     step_text_color: str = "#FFFFFFFF"
     step_size: float = 38.0
     step_shadow: bool = False

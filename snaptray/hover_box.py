@@ -219,7 +219,7 @@ class HoverEditPopup(QFrame):
         self._pinned_uid = None
 
     def schedule_hide(self):
-        if self._locked_for_inline or self._pinned_uid is not None:
+        if self._locked_for_inline or self._pinned_uid is not None or self.selection_lock_uid() is not None:
             return
         if not self._mouse_inside and not self._any_child_popup_open():
             self._hide_timer.start()
@@ -274,6 +274,37 @@ class HoverEditPopup(QFrame):
                         sw.setParent(None)
                         sw.deleteLater()
 
+    def _add_italic_underline(self, row, item, label: str):
+        for ch, prop in (("I", "italic"), ("U", "underline")):
+            b = QPushButton(ch)
+            b.setCheckable(True)
+            b.setChecked(bool(getattr(item, prop, False)))
+            b.setFixedWidth(26)
+            b.setToolTip(prop.title())
+            b.setObjectName(f"{label.lower()}_{prop}_btn")
+            f = b.font()
+            if prop == "italic":
+                f.setItalic(True)
+            else:
+                f.setUnderline(True)
+            b.setFont(f)
+            b.toggled.connect(lambda v, pr=prop, lb=label: self._update(f"{lb} {pr.title()}", **{pr: bool(v)}))
+            row.addWidget(b)
+
+    def sync_style_buttons(self):
+        """Refresh B / I / U toggle states from the current item (toolbar changed them)."""
+        it = self._current_item()
+        if it is None or not self.isVisible():
+            return
+        for b in self.findChildren(QPushButton):
+            if not b.isCheckable() or b.text() not in ("B", "I", "U"):
+                continue
+            prop = {"B": "bold", "I": "italic", "U": "underline"}[b.text()]
+            if hasattr(it, prop):
+                b.blockSignals(True)
+                b.setChecked(bool(getattr(it, prop)))
+                b.blockSignals(False)
+
     def _current_item(self) -> AnnotationItem | None:
         if self.scene is None or self.item_uid is None:
             return None
@@ -285,10 +316,25 @@ class HoverEditPopup(QFrame):
             self.scene.update_items([it], label, **props)
             self.item_modified.emit(it.uid)
 
+    def selection_lock_uid(self) -> str | None:
+        """Uid of the single selected annotation, if exactly one is selected."""
+        sc = self.scene
+        if sc is None:
+            return None
+        try:
+            sel = sc.selected_annotations()
+        except RuntimeError:
+            return None
+        return sel[0].uid if len(sel) == 1 else (sel[0].uid if sel else None)
+
     def show_for_item(self, item: AnnotationItem, force_rebuild: bool = False):
         if self.scene is None:
             return
         self._hide_timer.stop()
+        lock = self.selection_lock_uid()
+        if lock is not None and item.uid != lock and not force_rebuild:
+            # While an element is selected, its box stays; hovering others never switches it.
+            return
         if self._locked_for_inline and not force_rebuild and self.item_uid != item.uid:
             return
         if not force_rebuild and self.isVisible() and self.item_uid == item.uid:
@@ -552,6 +598,7 @@ class HoverEditPopup(QFrame):
         bb.setCheckable(True); bb.setChecked(item.bold); bb.setFixedWidth(26)
         bb.toggled.connect(lambda v: self._update("Callout Bold", bold=bool(v)))
         r2.addWidget(bb)
+        self._add_italic_underline(r2, item, "Callout")
 
     # ---- Shapes ---------------------------------------------------------
     def _build_shape_controls(self, item: AnnotationItem):
@@ -650,6 +697,7 @@ class HoverEditPopup(QFrame):
             bb.setToolTip("Bold")
             bb.toggled.connect(lambda v: self._update("Step Bold", bold=bool(v)))
             r1.addWidget(bb)
+            self._add_italic_underline(r1, item, "Step")
             return
 
         # Shape / Object mode (hover / single-click): no font controls

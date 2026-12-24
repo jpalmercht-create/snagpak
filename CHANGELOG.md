@@ -4,6 +4,20 @@ All notable changes to SnapTray are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses [Semantic Versioning](https://semver.org/).
 
+## [3.4.1] - 2026-12-23
+
+### Added
+
+- `Text` field in the Editor toolbar for Callouts.
+- Bold, Italic and Underline for Callouts and Steps, in both the floating text edit box and the Editor toolbar.
+
+### Fixed
+
+- Floating Free Draw drawings can now be selected by clicking or hovering inside their bounding box, then moved or resized with the box handles.
+- Changing font color (or any control) in the floating text edit box while editing Callout or Step text keeps the inline text box and the floating edit box open together; they close only when you click off both.
+- While an element is selected, its floating edit box stays pinned to it until deselected; hovering over another element opens that element's box only when nothing is selected.
+- GitHub Actions CI installs `desktop-file-utils` so the desktop entry check passes.
+
 ## [3.4.0] - 2026-12-23
 
 Initial public open-source release.

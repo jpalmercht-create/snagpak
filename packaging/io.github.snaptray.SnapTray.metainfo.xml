@@ -56,6 +56,11 @@
     <binary>snaptray</binary>
   </provides>
   <releases>
+    <release version="3.4.1" date="2026-12-23">
+      <description>
+        <p>Float Free Draw drawings can now be selected, moved and resized; Callout editor toolbar gains a Text field; Bold, Italic and Underline for Callouts and Steps; fixes for inline text editing focus and floating edit box selection lock.</p>
+      </description>
+    </release>
     <release version="3.4.0" date="2026-12-23">
       <description>
         <p>Initial public open-source release.</p>
