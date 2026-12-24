@@ -207,13 +207,7 @@ def test_biu_render_changes_pixels(qapp, kind):
     it.italic = False
     it.underline = True
     und, _ = it._render_to_image()
-    if base == ital:
-        from snaptray.qt import QFont, QFontDatabase, QFontInfo
-        f = it.make_font(); f.setItalic(True)
-        fi = QFontInfo(f)
-        fams = QFontDatabase().families()
-        raise AssertionError(f"italic render identical: family={f.family()!r} resolved={fi.family()!r} "
-                             f"italic={fi.italic()} style={fi.styleName()!r} families={len(fams)} sample={list(fams)[:15]}")
+    assert base != ital
     assert base != und
 
 
