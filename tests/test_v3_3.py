@@ -1,16 +1,16 @@
-"""Tests for SnapTray v3.3 interaction polish."""
+"""Tests for SnagPak v3.3 interaction polish."""
 from __future__ import annotations
 
 import pytest
-from snaptray.qt import QPoint, QPointF, Qt
-from snaptray.qt import QColor, QImage
-from snaptray.qt import QTest
-from snaptray.qt import QApplication
+from snagpak.qt import QPoint, QPointF, Qt
+from snagpak.qt import QColor, QImage
+from snagpak.qt import QTest
+from snagpak.qt import QApplication
 
-import snaptray
-from snaptray.config import Settings
-from snaptray.editor import EditorWidget
-from snaptray.library import Library
+import snagpak
+from snagpak.config import Settings
+from snagpak.editor import EditorWidget
+from snagpak.library import Library
 
 L = Qt.MouseButton.LeftButton
 N = Qt.KeyboardModifier.NoModifier
@@ -96,7 +96,7 @@ def item_point(it):
 
 
 def test_version_is_3_3_0():
-    assert snaptray.__version__ in ("3.3.0", "3.4.0", "3.4.1", "3.4.2", "3.4.4", "3.4.5", "3.4.6", "3.4.7", "3.4.8")
+    assert snagpak.__version__ in ("3.3.0", "3.4.0", "3.4.1", "3.4.2", "3.4.4", "3.4.5", "3.4.6", "3.4.7", "3.4.8", "4.0.0")
 
 
 # ============================================ 1. selecting pins edit box, switches tool, syncs bar

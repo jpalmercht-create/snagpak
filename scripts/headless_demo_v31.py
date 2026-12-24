@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "scripts"))
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-os.environ["SNAPTRAY_DATA_DIR"] = tempfile.mkdtemp(prefix="snaptray-demo-v31-")
+os.environ["SNAGPAK_DATA_DIR"] = tempfile.mkdtemp(prefix="snagpak-demo-v31-")
 
 from PyQt6.QtCore import QPoint, QRect, Qt
 from PyQt6.QtGui import QImage, QPainter
@@ -22,10 +22,10 @@ from PyQt6.QtWidgets import QApplication
 
 app = QApplication(sys.argv)
 from headless_demo import build_library, sample_login  # noqa: E402
-from snaptray.config import Settings  # noqa: E402
-from snaptray.library import Library  # noqa: E402
-from snaptray.main_window import MainWindow  # noqa: E402
-from snaptray.region_overlay import RegionCaptureOverlay  # noqa: E402
+from snagpak.config import Settings  # noqa: E402
+from snagpak.library import Library  # noqa: E402
+from snagpak.main_window import MainWindow  # noqa: E402
+from snagpak.region_overlay import RegionCaptureOverlay  # noqa: E402
 
 
 def main():
@@ -53,7 +53,7 @@ def main():
     app.processEvents()
     sc.on_item_hover_enter(step)
     step.setSelected(True)
-    w.statusBar().showMessage("SnapTray v3.1: Library sidebar on the right, Step font colour (Text Color swatch), Callout")
+    w.statusBar().showMessage("SnagPak v3.1: Library sidebar on the right, Step font colour (Text Color swatch), Callout")
     app.processEvents()
 
     shot = w.grab()

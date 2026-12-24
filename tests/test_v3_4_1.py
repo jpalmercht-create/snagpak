@@ -4,15 +4,15 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from snaptray.qt import QPointF, QRectF, Qt
-from snaptray.qt import QColor, QImage
-from snaptray.qt import QTest
-from snaptray.qt import QApplication
+from snagpak.qt import QPointF, QRectF, Qt
+from snagpak.qt import QColor, QImage
+from snagpak.qt import QTest
+from snagpak.qt import QApplication
 
-from snaptray.config import Settings
-from snaptray.editor import EditorWidget
-from snaptray.items import FreehandItem
-from snaptray.library import Library
+from snagpak.config import Settings
+from snagpak.editor import EditorWidget
+from snagpak.items import FreehandItem
+from snagpak.library import Library
 
 L = Qt.MouseButton.LeftButton
 N = Qt.KeyboardModifier.NoModifier

@@ -1,4 +1,4 @@
-"""Entry point: snaptray [--capture region|window|fullscreen] [--delay N] [--library]."""
+"""Entry point: snagpak [--capture region|window|fullscreen] [--delay N] [--library]."""
 from __future__ import annotations
 
 import argparse
@@ -11,7 +11,7 @@ from . import APP_NAME, __version__
 
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(prog="snaptray", description="Screen capture + annotation + library")
+    ap = argparse.ArgumentParser(prog="snagpak", description="Screen capture + annotation + library")
     ap.add_argument("--capture", choices=["region", "window", "fullscreen"], help="capture immediately")
     ap.add_argument("--delay", type=int, default=0)
     ap.add_argument("--library", action="store_true", help="open in the Library view")
@@ -25,30 +25,30 @@ def main(argv=None) -> int:
         from .win_hotkey import enable_windows_dpi_awareness
         enable_windows_dpi_awareness()
         try:
-            # Make Windows use SnapTray's own icon on the taskbar (not python.exe's).
+            # Make Windows use SnagPak's own icon on the taskbar (not python.exe's).
             import ctypes
-            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("JosephPalmer.SnapTray")
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("JosephPalmer.SnagPak")
         except Exception:
             pass
     enable_high_dpi_scaling()
     app = QApplication.instance() or QApplication([sys.argv[0], *qt_args])
-    app.setApplicationName("snaptray")
+    app.setApplicationName("snagpak")
     app.setApplicationDisplayName(APP_NAME)
     from .icons import app_icon
     app.setWindowIcon(app_icon())
     # Inside Flatpak the desktop entry is installed as <app-id>.desktop.
-    set_desktop_file_name(app, os.environ.get("FLATPAK_ID") or "snaptray"
-                          if os.path.exists("/.flatpak-info") else "snaptray")
+    set_desktop_file_name(app, os.environ.get("FLATPAK_ID") or "snagpak"
+                          if os.path.exists("/.flatpak-info") else "snagpak")
 
     from .ipc import SingleInstanceServer, default_server_name, encode_message, send_to_running_instance
 
-    ipc_disabled = os.environ.get("SNAPTRAY_NO_IPC") == "1"
+    ipc_disabled = os.environ.get("SNAGPAK_NO_IPC") == "1"
     server = None
     if not ipc_disabled:
         name = default_server_name()
         payload = encode_message(args.capture, args.delay, args.library)
         if send_to_running_instance(payload, name):
-            # Another SnapTray is running: it handles the command in its own window.
+            # Another SnagPak is running: it handles the command in its own window.
             return 0
         server = SingleInstanceServer(name, app)
         server.listen()
@@ -84,7 +84,7 @@ def main(argv=None) -> int:
         server.message_received.connect(on_message)
         app.aboutToQuit.connect(server.close)
 
-    # Fresh --capture launch with no window shown: cancelling quits instead of opening SnapTray.
+    # Fresh --capture launch with no window shown: cancelling quits instead of opening SnagPak.
     w.quit_when_capture_cancelled_hidden = bool(args.capture)
 
     if args.capture:

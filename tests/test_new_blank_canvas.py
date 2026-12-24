@@ -1,16 +1,16 @@
 """New Blank Canvas: Canvas bar mode toggle (Edit Canvas | New Blank Canvas),
 1280x720 white default, transparent / custom background, saved like a screenshot."""
 import pytest
-from snaptray.qt import QColor, QImage
+from snagpak.qt import QColor, QImage
 
-from snaptray.config import Settings
-from snaptray.library import Library
-from snaptray.main_window import MainWindow
+from snagpak.config import Settings
+from snagpak.library import Library
+from snagpak.main_window import MainWindow
 
 
 @pytest.fixture
 def win(qapp, tmp_path, monkeypatch):
-    monkeypatch.setenv("SNAPTRAY_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("SNAGPAK_DATA_DIR", str(tmp_path / "data"))
     lib = Library(tmp_path / "lib")
     w = MainWindow(lib, Settings())
     w.resize(1460, 920)

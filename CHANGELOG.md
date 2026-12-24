@@ -1,8 +1,15 @@
 # Changelog
 
-All notable changes to SnapTray are documented in this file.
+All notable changes to SnagPak (formerly SnapTray) are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses [Semantic Versioning](https://semver.org/).
+
+## [4.0.0] - 2026-12-24
+
+### Changed
+
+- **Rebranded SnapTray to SnagPak** across the application, Python package (`snagpak`), CLI (`snagpak`), desktop entry, Flatpak app ID (`io.github.jpalmercht_create.SnagPak`), AppImage, Debian package (`snagpak`), Windows installer/portable builds, and default capture folder (`~/Pictures/SnagPak`; existing captures in `~/Pictures/SnapTray` are never deleted or modified).
+- **New SnagPak icon**: crisp 1024x1024 vibrant electric-blue angled double-screen stack inside a pure black squircle with glowing cyan rims and neon mint capture brackets, bundled directly as multi-size PNGs and Windows `.ico` with zero `QtSvg` dependency.
 
 ## [3.4.8] - 2026-12-24
 

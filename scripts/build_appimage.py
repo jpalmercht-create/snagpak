@@ -1,23 +1,23 @@
 #!/usr/bin/env python3
-"""Build a portable SnapTray AppImage (x86_64) with PyInstaller + appimagetool.
+"""Build a portable SnagPak AppImage (x86_64) with PyInstaller + appimagetool.
 
-    python3 scripts/build_appimage.py [--out /workspace/snaptray-release]
+    python3 scripts/build_appimage.py [--out /workspace/snagpak-release]
 
 What it does:
   1. Picks a Python that ships a shared libpython (PyInstaller needs one). The
      project .venv is used when it has one; otherwise a private build venv is
      created under the work dir with a uv-managed Python (Debian's system
      Python 3.13 has no libpython3.13.so).
-  2. Runs PyInstaller --onedir on snaptray/__main__.py, bundling PyQt6
+  2. Runs PyInstaller --onedir on snagpak/__main__.py, bundling PyQt6
      (QtDBus, QtSvg, QtNetwork, Wayland/X11/offscreen platform plugins,
      iconengines, imageformats) and Pillow, excluding unused Qt modules.
   3. Assembles an AppDir (AppRun, desktop entry, 256x256 icon, AppStream
      metainfo) and runs the official appimagetool (cached in /tmp).
-  4. Writes <out>/SnapTray-<version>-x86_64.AppImage and updates
+  4. Writes <out>/SnagPak-<version>-x86_64.AppImage and updates
      <out>/SHA256SUMS.txt.
 
 All temporary files (PyInstaller build/dist, AppDir, build venv) live in the
-work dir (default /tmp/snaptray-appimage), never inside the repository.
+work dir (default /tmp/snagpak-appimage), never inside the repository.
 """
 from __future__ import annotations
 
@@ -52,10 +52,10 @@ EXCLUDED_MODULES = [
 ]
 
 APPRUN = """#!/bin/sh
-# SnapTray AppImage launcher
+# SnagPak AppImage launcher
 HERE="$(dirname "$(readlink -f "$0")")"
 APPDIR="${APPDIR:-$HERE}"
-BUNDLE="$APPDIR/usr/bin/snaptray"
+BUNDLE="$APPDIR/usr/bin/snagpak"
 # Help Qt find the bundled platform plugins (wayland, xcb, offscreen), icon engines
 # and image formats. Qt still auto-detects Wayland vs X11 exactly as usual.
 for p in "$BUNDLE/_internal/PyQt6/Qt6/plugins" "$BUNDLE/PyQt6/Qt6/plugins"; do
@@ -64,12 +64,12 @@ for p in "$BUNDLE/_internal/PyQt6/Qt6/plugins" "$BUNDLE/PyQt6/Qt6/plugins"; do
     break
   fi
 done
-exec "$BUNDLE/snaptray" "$@"
+exec "$BUNDLE/snagpak" "$@"
 """
 
 
 def version() -> str:
-    for line in (ROOT / "snaptray" / "__init__.py").read_text().splitlines():
+    for line in (ROOT / "snagpak" / "__init__.py").read_text().splitlines():
         if line.startswith("__version__"):
             return line.split("=", 1)[1].strip().strip('"\'')
     raise SystemExit("version not found")
@@ -121,7 +121,7 @@ def ensure_build_python(work: Path) -> Path:
                          "Install uv (https://docs.astral.sh/uv/) or a Python that ships libpython.")
     print("Project .venv uses a Python without a shared libpython; "
           "creating a private build venv with a uv-managed Python.")
-    pyver = os.environ.get("SNAPTRAY_APPIMAGE_PYTHON", "3.12")
+    pyver = os.environ.get("SNAGPAK_APPIMAGE_PYTHON", "3.12")
     run(["uv", "python", "install", pyver])
     bvenv = work / "venv"
     if not (bvenv / "bin" / "python").exists():
@@ -137,13 +137,13 @@ def pyinstaller(py: Path, work: Path) -> Path:
     dist, build, spec = work / "dist", work / "build", work / "spec"
     for d in (dist, build):
         shutil.rmtree(d, ignore_errors=True)
-    cmd = [py, "-m", "PyInstaller", "--noconfirm", "--clean", "--onedir", "--name", "snaptray",
-           "--paths", ROOT, "--distpath", dist, "--workpath", build, "--specpath", spec]
+    cmd = [py, "-m", "PyInstaller", "--noconfirm", "--clean", "--onedir", "--name", "snagpak",
+           "--paths", ROOT, "--add-data", f"{ROOT / 'snagpak' / 'logo.png'}:snagpak", "--distpath", dist, "--workpath", build, "--specpath", spec]
     for h in HIDDEN_IMPORTS:
         cmd += ["--hidden-import", h]
     for m in EXCLUDED_MODULES:
         cmd += ["--exclude-module", m]
-    cmd.append(ROOT / "snaptray" / "__main__.py")
+    cmd.append(ROOT / "snagpak" / "__main__.py")
     # Build with a clean environment: variables set by an extracted/running AppImage
     # (LD_LIBRARY_PATH, QT_PLUGIN_PATH, APPDIR, ...) can stop PyInstaller from
     # collecting Qt's plugins or make it pick up the wrong libraries.
@@ -151,8 +151,8 @@ def pyinstaller(py: Path, work: Path) -> Path:
            if k not in ("LD_LIBRARY_PATH", "QT_PLUGIN_PATH", "QT_QPA_PLATFORM_PLUGIN_PATH",
                         "APPDIR", "APPIMAGE", "PYTHONPATH", "PYTHONHOME")}
     run(cmd, cwd=ROOT, env=env)
-    out = dist / "snaptray"
-    if not (out / "snaptray").exists():
+    out = dist / "snagpak"
+    if not (out / "snagpak").exists():
         raise SystemExit("PyInstaller output missing")
     prune(out)
     verify_bundle(out)
@@ -160,7 +160,7 @@ def pyinstaller(py: Path, work: Path) -> Path:
 
 
 def prune(bundle: Path) -> None:
-    """Drop files SnapTray never uses to keep the AppImage small."""
+    """Drop files SnagPak never uses to keep the AppImage small."""
     internal = bundle / "_internal"
     shutil.rmtree(internal / "PyQt6" / "Qt6" / "translations", ignore_errors=True)
     plugins = internal / "PyQt6" / "Qt6" / "plugins"
@@ -197,7 +197,7 @@ def verify_bundle(bundle: Path) -> None:
 
 
 def make_icon(dest: Path) -> None:
-    src = ROOT / "assets" / "snaptray-256.png"
+    src = ROOT / "assets" / "snagpak-256.png"
     if src.exists():
         shutil.copy2(src, dest)
         return
@@ -206,40 +206,40 @@ def make_icon(dest: Path) -> None:
             "img=QImage(256,256,QImage.Format.Format_ARGB32_Premultiplied);img.fill(Qt.GlobalColor.transparent);"
             "p=QPainter(img);QSvgRenderer(sys.argv[1]).render(p);p.end();img.save(sys.argv[2])")
     env = dict(os.environ, QT_QPA_PLATFORM="offscreen")
-    run([sys.executable, "-c", code, ROOT / "assets" / "snaptray.svg", dest], env=env)
+    run([sys.executable, "-c", code, ROOT / "assets" / "snagpak.svg", dest], env=env)
 
 
 def assemble_appdir(bundle: Path, work: Path) -> Path:
     appdir = work / "AppDir"
     shutil.rmtree(appdir, ignore_errors=True)
     (appdir / "usr" / "bin").mkdir(parents=True)
-    shutil.copytree(bundle, appdir / "usr" / "bin" / "snaptray", symlinks=True)
+    shutil.copytree(bundle, appdir / "usr" / "bin" / "snagpak", symlinks=True)
     apprun = appdir / "AppRun"
     apprun.write_text(APPRUN)
     apprun.chmod(0o755)
-    shutil.copy2(ROOT / "packaging" / "snaptray.desktop", appdir / "snaptray.desktop")
+    shutil.copy2(ROOT / "packaging" / "snagpak.desktop", appdir / "snagpak.desktop")
     apps = appdir / "usr" / "share" / "applications"
     apps.mkdir(parents=True)
-    shutil.copy2(ROOT / "packaging" / "snaptray.desktop", apps / "snaptray.desktop")
-    make_icon(appdir / "snaptray.png")
+    shutil.copy2(ROOT / "packaging" / "snagpak.desktop", apps / "snagpak.desktop")
+    make_icon(appdir / "snagpak.png")
     icons = appdir / "usr" / "share" / "icons" / "hicolor" / "256x256" / "apps"
     icons.mkdir(parents=True)
-    shutil.copy2(appdir / "snaptray.png", icons / "snaptray.png")
+    shutil.copy2(appdir / "snagpak.png", icons / "snagpak.png")
     svg_dir = appdir / "usr" / "share" / "icons" / "hicolor" / "scalable" / "apps"
     svg_dir.mkdir(parents=True)
-    shutil.copy2(ROOT / "assets" / "snaptray.svg", svg_dir / "snaptray.svg")
+    shutil.copy2(ROOT / "assets" / "snagpak.svg", svg_dir / "snagpak.svg")
     (appdir / ".DirIcon").unlink(missing_ok=True)
-    shutil.copy2(appdir / "snaptray.png", appdir / ".DirIcon")
+    shutil.copy2(appdir / "snagpak.png", appdir / ".DirIcon")
     meta = appdir / "usr" / "share" / "metainfo"
     meta.mkdir(parents=True)
-    # The AppImage ships snaptray.desktop, so point <launchable> at that desktop file.
-    meta_text = (ROOT / "packaging" / "io.github.jpalmercht_create.SnapTray.metainfo.xml").read_text()
+    # The AppImage ships snagpak.desktop, so point <launchable> at that desktop file.
+    meta_text = (ROOT / "packaging" / "io.github.jpalmercht_create.SnagPak.metainfo.xml").read_text()
     meta_text = meta_text.replace(
-        '<launchable type="desktop-id">io.github.jpalmercht_create.SnapTray.desktop</launchable>',
-        '<launchable type="desktop-id">snaptray.desktop</launchable>')
-    (meta / "io.github.jpalmercht_create.SnapTray.metainfo.xml").write_text(meta_text)
+        '<launchable type="desktop-id">io.github.jpalmercht_create.SnagPak.desktop</launchable>',
+        '<launchable type="desktop-id">snagpak.desktop</launchable>')
+    (meta / "io.github.jpalmercht_create.SnagPak.metainfo.xml").write_text(meta_text)
     if shutil.which("desktop-file-validate"):
-        run(["desktop-file-validate", appdir / "snaptray.desktop"])
+        run(["desktop-file-validate", appdir / "snagpak.desktop"])
     return appdir
 
 
@@ -272,8 +272,8 @@ def update_sums(out: Path, appimage: Path) -> None:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--out", default="/workspace/snaptray-release")
-    ap.add_argument("--work", default="/tmp/snaptray-appimage")
+    ap.add_argument("--out", default="/workspace/snagpak-release")
+    ap.add_argument("--work", default="/tmp/snagpak-appimage")
     args = ap.parse_args()
     arch = platform.machine()
     if arch != "x86_64":
@@ -290,7 +290,7 @@ def main() -> int:
     bundle = pyinstaller(py, work)
     appdir = assemble_appdir(bundle, work)
     tool = get_appimagetool()
-    target = out / f"SnapTray-{ver}-x86_64.AppImage"
+    target = out / f"SnagPak-{ver}-x86_64.AppImage"
     target.unlink(missing_ok=True)
     env = dict(os.environ, APPIMAGE_EXTRACT_AND_RUN="1", ARCH="x86_64")
     run([tool, "--no-appstream", appdir, target], env=env, cwd=work)

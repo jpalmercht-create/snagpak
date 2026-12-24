@@ -104,7 +104,7 @@ class MainWindow(QMainWindow):
         tb.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         self.addToolBar(Qt.ToolBarArea.TopToolBarArea, tb)
         self.capture_bar = tb
-        brand = QLabel("<b style='color:white;font-size:12pt'>SnapTray</b>")
+        brand = QLabel("<b style='color:white;font-size:12pt'>SnagPak</b>")
         tb.addWidget(brand)
         tb.addSeparator()
 
@@ -157,7 +157,7 @@ class MainWindow(QMainWindow):
             m.addAction("Capture Window", lambda: self.capture("window"))
             m.addAction("Capture Full Screen", lambda: self.capture("fullscreen"))
             m.addSeparator()
-            m.addAction("Show SnapTray", self._restore_window)
+            m.addAction("Show SnagPak", self._restore_window)
             m.addAction("Quit", QApplication.quit)
             t.setContextMenu(m)
             t.activated.connect(self._on_tray_activated)
@@ -305,10 +305,10 @@ class MainWindow(QMainWindow):
 
     def _prime_flatpak_portal_permission(self, mode: str) -> bool:
         """Flatpak only, first silent capture: ask the portal for a screenshot while
-        SnapTray's window is still visible and focused, so GNOME can show its one-time
-        "Allow SnapTray to take screenshots?" dialog (it refuses to show it for a
+        SnagPak's window is still visible and focused, so GNOME can show its one-time
+        "Allow SnagPak to take screenshots?" dialog (it refuses to show it for a
         hidden window: "Only the focused app is allowed to show a system access
-        dialog", response code 2). The priming frame contains SnapTray itself and is
+        dialog", response code 2). The priming frame contains SnagPak itself and is
         discarded. Returns False when the user cancelled/denied the dialog."""
         if mode not in ("region", "fullscreen"):
             return True
@@ -328,7 +328,7 @@ class MainWindow(QMainWindow):
         except Exception:
             return True
         import sys
-        print("[snaptray] Flatpak: requesting screenshot permission while the window is focused",
+        print("[snagpak] Flatpak: requesting screenshot permission while the window is focused",
               file=sys.stderr, flush=True)
         img = None
         try:
@@ -339,12 +339,12 @@ class MainWindow(QMainWindow):
         except CaptureCancelled:
             return False
         except Exception as e:
-            print(f"[snaptray] Flatpak permission request failed: {type(e).__name__}: {e}",
+            print(f"[snagpak] Flatpak permission request failed: {type(e).__name__}: {e}",
                   file=sys.stderr, flush=True)
             return True
         if img is not None and not img.isNull() and not _looks_blank(img):
             self._set_flatpak_portal_granted(True)
-        del img  # discard the priming frame (SnapTray's own window is in it)
+        del img  # discard the priming frame (SnagPak's own window is in it)
         return True
 
     def _set_flatpak_portal_granted(self, value: bool) -> None:
@@ -357,7 +357,7 @@ class MainWindow(QMainWindow):
             self.settings.save()
         except Exception as e:
             import sys
-            print(f"[snaptray] could not save settings: {e}", file=sys.stderr, flush=True)
+            print(f"[snagpak] could not save settings: {e}", file=sys.stderr, flush=True)
 
     def _silent_portal_refused(self) -> bool:
         errors = getattr(self.engine, "last_silent_portal_errors", None) or []
@@ -370,7 +370,7 @@ class MainWindow(QMainWindow):
         return bool(session_info().get("wayland"))
 
     def _wayland_inactive_window(self) -> bool:
-        """True when SnapTray's window is shown but not focused on Wayland.
+        """True when SnagPak's window is shown but not focused on Wayland.
 
         On GNOME Wayland a window minimized from the titlebar / Super+H keeps
         isVisible() == True, isMinimized() == False and isExposed() == True; the only
@@ -452,7 +452,7 @@ class MainWindow(QMainWindow):
 
     def _sandboxed_permission_needed(self) -> bool:
         """True when the silent portal grab was refused (response code 2: the portal
-        could not show its permission dialog because SnapTray's window is hidden) and
+        could not show its permission dialog because SnagPak's window is hidden) and
         the permission could not be stored directly (e.g. inside a Flatpak sandbox)."""
         eng = self.engine
         if getattr(eng, "last_silent_permission_result", None) is not False:
@@ -469,12 +469,12 @@ class MainWindow(QMainWindow):
             return False
 
     def _retry_silent_grab_with_permission_prompt(self, timeout_ms: int = 30_000) -> QImage | None:
-        """Sandbox-safe fallback: briefly show and focus the SnapTray window so GNOME's
-        native one-time "Allow SnapTray to take screenshots?" dialog may appear, retry
+        """Sandbox-safe fallback: briefly show and focus the SnagPak window so GNOME's
+        native one-time "Allow SnagPak to take screenshots?" dialog may appear, retry
         the silent portal grab once with a longer timeout, then hide the window again."""
         import sys
         portal = self.engine.backends.get("portal")
-        print("[snaptray] portal screenshot permission unavailable (sandboxed?); "
+        print("[snagpak] portal screenshot permission unavailable (sandboxed?); "
               "showing the window so the permission dialog can appear", file=sys.stderr, flush=True)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, False)
         if self.isMinimized():
@@ -495,7 +495,7 @@ class MainWindow(QMainWindow):
         except CaptureCancelled:
             img = None
         except Exception as e:
-            print(f"[snaptray] sandboxed permission retry failed: {type(e).__name__}: {e}",
+            print(f"[snagpak] sandboxed permission retry failed: {type(e).__name__}: {e}",
                   file=sys.stderr, flush=True)
             img = None
         finally:
@@ -555,7 +555,7 @@ class MainWindow(QMainWindow):
 
     def add_blank_canvas(self, img: QImage) -> int:
         """New Blank Canvas: store the fresh canvas exactly like a screenshot (Library +
-        ~/Pictures/SnapTray, Quick Access tray slot 1, sidebar) and open it in the Editor."""
+        ~/Pictures/SnagPak, Quick Access tray slot 1, sidebar) and open it in the Editor."""
         cid = self.add_capture(img, title="Blank Canvas", source="canvas", action="editor")
         self.statusBar().showMessage(f"Created blank canvas {img.width()} x {img.height()}", 4000)
         return cid

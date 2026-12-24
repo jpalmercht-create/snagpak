@@ -40,20 +40,20 @@ def copy_image_to_clipboard(img: QImage) -> None:
     QApplication.clipboard().setMimeData(mime)
 
 
-SNAPTRAY_ITEMS_MIME = "application/x-snaptray-items"
+SNAGPAK_ITEMS_MIME = "application/x-snagpak-items"
 
 
-def clipboard_has_snaptray_items() -> bool:
+def clipboard_has_snagpak_items() -> bool:
     mime = QApplication.clipboard().mimeData()
-    return bool(mime is not None and mime.hasFormat(SNAPTRAY_ITEMS_MIME))
+    return bool(mime is not None and mime.hasFormat(SNAGPAK_ITEMS_MIME))
 
 
-def clipboard_snaptray_items() -> list[dict]:
+def clipboard_snagpak_items() -> list[dict]:
     mime = QApplication.clipboard().mimeData()
-    if mime is None or not mime.hasFormat(SNAPTRAY_ITEMS_MIME):
+    if mime is None or not mime.hasFormat(SNAGPAK_ITEMS_MIME):
         return []
     try:
-        data = json.loads(bytes(mime.data(SNAPTRAY_ITEMS_MIME)).decode("utf-8"))
+        data = json.loads(bytes(mime.data(SNAGPAK_ITEMS_MIME)).decode("utf-8"))
     except (ValueError, UnicodeDecodeError):
         return []
     items = data.get("items", []) if isinstance(data, dict) else data
@@ -775,7 +775,7 @@ class CanvasScene(QGraphicsScene):
         return img, bounds
 
     def copy_selected_items_to_clipboard(self) -> bool:
-        """Copy only the selected floating element(s) (transparent PNG + SnapTray item data)."""
+        """Copy only the selected floating element(s) (transparent PNG + SnagPak item data)."""
         sel = self.selected_annotations()
         if not sel:
             return False
@@ -794,13 +794,13 @@ class CanvasScene(QGraphicsScene):
         mime = QMimeData()
         mime.setImageData(argb)
         mime.setData("image/png", ba)
-        mime.setData(SNAPTRAY_ITEMS_MIME, QByteArray(json.dumps({"items": dicts}).encode("utf-8")))
+        mime.setData(SNAGPAK_ITEMS_MIME, QByteArray(json.dumps({"items": dicts}).encode("utf-8")))
         QApplication.clipboard().setMimeData(mime)
         self.status_message.emit(
             f"Copied {len(sel)} floating element{'s' if len(sel) != 1 else ''} to clipboard")
         return True
 
-    def paste_snaptray_items(self, dicts: list[dict], pos: QPointF | None = None) -> list[str]:
+    def paste_snagpak_items(self, dicts: list[dict], pos: QPointF | None = None) -> list[str]:
         """Insert serialized floating elements with fresh UIDs; select them."""
         if not dicts:
             return []
@@ -831,9 +831,9 @@ class CanvasScene(QGraphicsScene):
         return uids
 
     def paste_from_clipboard(self, pos: QPointF | None = None) -> str | None:
-        items = clipboard_snaptray_items()
+        items = clipboard_snagpak_items()
         if items:
-            uids = self.paste_snaptray_items(items, pos)
+            uids = self.paste_snagpak_items(items, pos)
             return uids[0] if uids else None
         img = clipboard_image()
         if img is None:
@@ -2036,7 +2036,7 @@ class CanvasView(QGraphicsView):
             return
         scene_pos = self.mapToScene(e.pos())
         menu = QMenu(self)
-        has_cb = clipboard_has_snaptray_items() or clipboard_image() is not None
+        has_cb = clipboard_has_snagpak_items() or clipboard_image() is not None
         if sc.marquee is not None and sc.marquee.contains_scene(scene_pos):
             # Case A: active marquee selection -> flattened marquee region
             menu.addAction("Copy", sc.copy_marquee_to_clipboard)

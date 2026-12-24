@@ -1,4 +1,4 @@
-"""Esc during a capture must not reopen a minimized / background SnapTray on GNOME Wayland.
+"""Esc during a capture must not reopen a minimized / background SnagPak on GNOME Wayland.
 
 On GNOME Wayland a minimized window still reports isVisible() == True,
 isMinimized() == False and isExposed() == True; only isActiveWindow() is False.
@@ -6,12 +6,12 @@ isMinimized() == False and isExposed() == True; only isActiveWindow() is False.
 from __future__ import annotations
 
 import pytest
-from snaptray.qt import QTimer
-from snaptray.qt import QApplication
+from snagpak.qt import QTimer
+from snagpak.qt import QApplication
 
-from snaptray.config import Settings
-from snaptray.library import Library
-from snaptray.main_window import MainWindow
+from snagpak.config import Settings
+from snagpak.library import Library
+from snagpak.main_window import MainWindow
 
 from test_cancel_window import picture, spy_focus_calls
 
@@ -23,10 +23,10 @@ def qapp():
 
 @pytest.fixture
 def win(qapp, tmp_path, monkeypatch):
-    monkeypatch.setenv("SNAPTRAY_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("SNAGPAK_DATA_DIR", str(tmp_path))
     w = MainWindow(Library(tmp_path / "lib"), Settings())
     w.resize(1000, 700)
-    monkeypatch.setattr("snaptray.main_window.grab_fullscreen_silent", lambda eng: (picture(), "portal"))
+    monkeypatch.setattr("snagpak.main_window.grab_fullscreen_silent", lambda eng: (picture(), "portal"))
     yield w
     w.editor.shutdown()
     w.close()
@@ -113,12 +113,12 @@ def test_wayland_hidden_window_stays_hidden_on_escape(win, qapp, monkeypatch):
 
 
 def test_wayland_inactive_interactive_cancel_does_not_show(win, qapp, monkeypatch):
-    from snaptray.capture import CaptureCancelled
+    from snagpak.capture import CaptureCancelled
     w = win
     w.show()
     qapp.processEvents()
     wayland(w, monkeypatch, active=False)
-    monkeypatch.setattr("snaptray.main_window.grab_fullscreen_silent", lambda eng: (None, None))
+    monkeypatch.setattr("snagpak.main_window.grab_fullscreen_silent", lambda eng: (None, None))
 
     def cancelled(mode):
         raise CaptureCancelled("cancelled")

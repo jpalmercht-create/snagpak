@@ -11,11 +11,11 @@ from pathlib import Path
 
 
 def default_storage_dir() -> Path:
-    return Path.home() / "Pictures" / "SnapTray"
+    return Path.home() / "Pictures" / "SnagPak"
 
 
 def data_dir() -> Path:
-    env = os.environ.get("SNAPTRAY_DATA_DIR")
+    env = os.environ.get("SNAGPAK_DATA_DIR")
     base = Path(env) if env else default_storage_dir()
     base.mkdir(parents=True, exist_ok=True)
     return base
@@ -166,12 +166,12 @@ class Settings:
 
     @classmethod
     def config_dir(cls) -> Path:
-        env = os.environ.get("SNAPTRAY_DATA_DIR")
+        env = os.environ.get("SNAGPAK_DATA_DIR")
         if env:
             base = Path(env)
         elif sys.platform == "win32":
             appdata = os.environ.get("APPDATA")
-            base = (Path(appdata) / "SnapTray") if appdata else default_storage_dir()
+            base = (Path(appdata) / "SnagPak") if appdata else default_storage_dir()
         else:
             base = default_storage_dir()
         base.mkdir(parents=True, exist_ok=True)
@@ -202,23 +202,23 @@ class Settings:
 
 
 def gnome_print_screen_commands(command: str | None = None, binding: str = "Print") -> list[list[str]]:
-    """Return the gsettings commands that bind Print Screen to SnapTray on GNOME."""
-    snaptray_bin = shutil.which("snaptray") or str(Path.home() / ".local" / "bin" / "snaptray")
+    """Return the gsettings commands that bind Print Screen to SnagPak on GNOME."""
+    snagpak_bin = shutil.which("snagpak") or str(Path.home() / ".local" / "bin" / "snagpak")
     appimage = os.environ.get("APPIMAGE")
     if command is None and appimage:
         # Running from an AppImage: bind the shortcut to the AppImage file itself,
-        # since there is usually no `snaptray` on PATH.
-        snaptray_bin = appimage
-        if any(ch.isspace() for ch in snaptray_bin):
+        # since there is usually no `snagpak` on PATH.
+        snagpak_bin = appimage
+        if any(ch.isspace() for ch in snagpak_bin):
             import shlex
-            snaptray_bin = shlex.quote(snaptray_bin)
-    cmd = command or f"{snaptray_bin} --capture region"
-    slot = "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/snaptray/"
+            snagpak_bin = shlex.quote(snagpak_bin)
+    cmd = command or f"{snagpak_bin} --capture region"
+    slot = "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/snagpak/"
     schema = f"org.gnome.settings-daemon.plugins.media-keys.custom-keybinding:{slot}"
     return [
         ["gsettings", "set", "org.gnome.shell.keybindings", "show-screenshot-ui", "[]"],
         ["gsettings", "set", "org.gnome.shell.keybindings", "screenshot", "[]"],
-        ["gsettings", "set", schema, "name", "SnapTray Capture"],
+        ["gsettings", "set", schema, "name", "SnagPak Capture"],
         ["gsettings", "set", schema, "command", cmd],
         ["gsettings", "set", schema, "binding", binding],
     ]
@@ -230,7 +230,7 @@ def configure_gnome_print_screen(command: str | None = None, binding: str = "Pri
         return False, "GNOME shortcut setup is only available on Linux GNOME desktops."
     if not shutil.which("gsettings"):
         return False, "gsettings not found on PATH (only available on GNOME desktops)."
-    slot = "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/snaptray/"
+    slot = "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/snagpak/"
     try:
         cur = subprocess.run(
             ["gsettings", "get", "org.gnome.settings-daemon.plugins.media-keys", "custom-keybindings"],
@@ -255,6 +255,6 @@ def configure_gnome_print_screen(command: str | None = None, binding: str = "Pri
         )
         for cmd in gnome_print_screen_commands(command, binding):
             subprocess.run(cmd, check=False, capture_output=True, text=True, timeout=10)
-        return True, f"Bound {binding} to SnapTray in GNOME Settings."
+        return True, f"Bound {binding} to SnagPak in GNOME Settings."
     except Exception as exc:
         return False, f"Could not update GNOME shortcut: {exc}"

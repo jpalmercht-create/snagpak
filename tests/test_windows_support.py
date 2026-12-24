@@ -12,11 +12,11 @@ from types import SimpleNamespace
 import pytest
 from PIL import Image
 
-from snaptray import capture as cap
-from snaptray import config as cfg
-from snaptray import qt
-from snaptray import win_hotkey
-from snaptray.qt import (QAction, QActionGroup, QColor, QImage, QPoint, QPointF,
+from snagpak import capture as cap
+from snagpak import config as cfg
+from snagpak import qt
+from snagpak import win_hotkey
+from snagpak.qt import (QAction, QActionGroup, QColor, QImage, QPoint, QPointF,
                          QUndoCommand, QUndoStack, Qt, enable_high_dpi_scaling,
                          event_global_pos, event_point, event_pos, qt_exec,
                          set_desktop_file_name)
@@ -52,7 +52,7 @@ def test_qt_compat_exports_and_helpers(qapp):
 
     # Safe no-op/helper calls
     enable_high_dpi_scaling()
-    set_desktop_file_name(qapp, "snaptray")
+    set_desktop_file_name(qapp, "snagpak")
 
 
 # ============================================================ 2. Windows capture
@@ -253,16 +253,16 @@ def test_enable_windows_dpi_awareness(monkeypatch):
 # ============================================================ 4. Windows config & settings UI
 def test_windows_config_paths_and_gnome_guard(monkeypatch, tmp_path):
     monkeypatch.setattr(sys, "platform", "win32")
-    monkeypatch.delenv("SNAPTRAY_DATA_DIR", raising=False)
+    monkeypatch.delenv("SNAGPAK_DATA_DIR", raising=False)
     monkeypatch.setenv("APPDATA", str(tmp_path))
-    assert cfg.Settings.config_dir() == tmp_path / "SnapTray"
-    assert cfg.Settings.path() == tmp_path / "SnapTray" / "settings.json"
+    assert cfg.Settings.config_dir() == tmp_path / "SnagPak"
+    assert cfg.Settings.path() == tmp_path / "SnagPak" / "settings.json"
     ok, msg = cfg.configure_gnome_print_screen()
     assert not ok and "Linux" in msg
 
 
 def test_settings_dialog_windows_layout(qapp, monkeypatch):
-    from snaptray.settings_dialog import SettingsDialog
+    from snagpak.settings_dialog import SettingsDialog
     monkeypatch.setattr(sys, "platform", "win32")
     dlg = SettingsDialog(cfg.Settings(), hotkey_status="Global hotkey active: Print")
     items = [dlg.backend.itemText(i) for i in range(dlg.backend.count())]
@@ -278,7 +278,7 @@ def test_build_windows_icon_version_and_zip(tmp_path):
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
 
-    ico_path = mod.generate_ico(dst_ico=tmp_path / "snaptray.ico")
+    ico_path = mod.generate_ico(dst_ico=tmp_path / "snagpak.ico")
     assert ico_path.exists() and ico_path.stat().st_size > 1000
     with Image.open(ico_path) as im:
         assert im.format == "ICO"
@@ -287,13 +287,13 @@ def test_build_windows_icon_version_and_zip(tmp_path):
 
     ver_file = mod.write_version_info("3.4.8", tmp_path / "ver.txt")
     txt = ver_file.read_text(encoding="utf-8")
-    assert "(3, 4, 8, 0)" in txt and "SnapTray.exe" in txt
+    assert "(3, 4, 8, 0)" in txt and "SnagPak.exe" in txt
 
     fake_bundle = tmp_path / "bundle"
     fake_bundle.mkdir()
-    (fake_bundle / "SnapTray.exe").write_bytes(b"MZ-fake")
+    (fake_bundle / "SnagPak.exe").write_bytes(b"MZ-fake")
     (fake_bundle / "Qt5Core.dll").write_bytes(b"dll")
     zp = mod.build_portable_zip(fake_bundle, "3.4.8", tmp_path)
-    assert zp.name == "SnapTray-3.4.8-windows-x64-portable.zip"
+    assert zp.name == "SnagPak-3.4.8-windows-x64-portable.zip"
     with zipfile.ZipFile(zp) as zf:
-        assert sorted(zf.namelist()) == ["SnapTray/Qt5Core.dll", "SnapTray/SnapTray.exe"]
+        assert sorted(zf.namelist()) == ["SnagPak/Qt5Core.dll", "SnagPak/SnagPak.exe"]

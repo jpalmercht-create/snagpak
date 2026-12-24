@@ -3,16 +3,16 @@ floating edit box locked to the selected element."""
 from __future__ import annotations
 
 import pytest
-from snaptray.qt import QPointF, Qt, QTimer
-from snaptray.qt import QColor, QImage
-from snaptray.qt import QTest
-from snaptray.qt import QApplication, QPushButton, QToolButton
+from snagpak.qt import QPointF, Qt, QTimer
+from snagpak.qt import QColor, QImage
+from snagpak.qt import QTest
+from snagpak.qt import QApplication, QPushButton, QToolButton
 
-from snaptray.config import Settings
-from snaptray.editor import EditorWidget
-from snaptray.hover_box import ColorSwatchButton
-from snaptray.items import CalloutItem, StepItem, item_from_dict
-from snaptray.library import Library
+from snagpak.config import Settings
+from snagpak.editor import EditorWidget
+from snagpak.hover_box import ColorSwatchButton
+from snagpak.items import CalloutItem, StepItem, item_from_dict
+from snagpak.library import Library
 
 L = Qt.MouseButton.LeftButton
 N = Qt.KeyboardModifier.NoModifier
@@ -33,7 +33,7 @@ def img(w=800, h=600) -> QImage:
 def editor(qapp, tmp_path):
     # The fresh-launch test leaves deleteLater() windows pending; destroy them now,
     # while no popup menu is open, instead of inside a nested menu event loop.
-    from snaptray.qt import QEvent
+    from snagpak.qt import QEvent
     QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
     qapp.processEvents()
     lib = Library(tmp_path)
@@ -323,27 +323,27 @@ def test_hover_with_nothing_selected_still_opens_box(editor):
 
 
 def test_gnome_print_screen_uses_appimage_path(monkeypatch):
-    from snaptray import config
-    monkeypatch.setenv("APPIMAGE", "/home/joe/Apps/SnapTray-3.4.1-x86_64.AppImage")
+    from snagpak import config
+    monkeypatch.setenv("APPIMAGE", "/home/joe/Apps/SnagPak-3.4.1-x86_64.AppImage")
     cmds = config.gnome_print_screen_commands()
     assert ["gsettings", "set",
             "org.gnome.settings-daemon.plugins.media-keys.custom-keybinding:"
-            "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/snaptray/",
-            "command", "/home/joe/Apps/SnapTray-3.4.1-x86_64.AppImage --capture region"] in cmds
+            "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/snagpak/",
+            "command", "/home/joe/Apps/SnagPak-3.4.1-x86_64.AppImage --capture region"] in cmds
 
 
 def test_gnome_print_screen_appimage_explicit_command_wins(monkeypatch):
-    from snaptray import config
-    monkeypatch.setenv("APPIMAGE", "/home/joe/Apps/SnapTray.AppImage")
-    cmds = config.gnome_print_screen_commands("snaptray --capture region")
-    assert any(c[-2:] == ["command", "snaptray --capture region"] for c in cmds)
+    from snagpak import config
+    monkeypatch.setenv("APPIMAGE", "/home/joe/Apps/SnagPak.AppImage")
+    cmds = config.gnome_print_screen_commands("snagpak --capture region")
+    assert any(c[-2:] == ["command", "snagpak --capture region"] for c in cmds)
 
 
 def test_gnome_print_screen_without_appimage_unchanged(monkeypatch):
     import shutil
     from pathlib import Path
-    from snaptray import config
+    from snagpak import config
     monkeypatch.delenv("APPIMAGE", raising=False)
-    expected = shutil.which("snaptray") or str(Path.home() / ".local" / "bin" / "snaptray")
+    expected = shutil.which("snagpak") or str(Path.home() / ".local" / "bin" / "snagpak")
     cmds = config.gnome_print_screen_commands()
     assert any(c[-2:] == ["command", f"{expected} --capture region"] for c in cmds)

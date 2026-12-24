@@ -1,16 +1,16 @@
 """Right-click Bring to Front / Send to Back on floating elements, and the
 2 rows x 12 columns Quick Access tray (24 most recent captures)."""
 import pytest
-from snaptray.qt import QEvent, QPoint, QPointF, Qt
-from snaptray.qt import QColor, QContextMenuEvent, QImage, QMouseEvent
-from snaptray.qt import QTest
-from snaptray.qt import QApplication, QMenu
+from snagpak.qt import QEvent, QPoint, QPointF, Qt
+from snagpak.qt import QColor, QContextMenuEvent, QImage, QMouseEvent
+from snagpak.qt import QTest
+from snagpak.qt import QApplication, QMenu
 
-from snaptray.canvas import CanvasView
-from snaptray.config import Settings
-from snaptray.editor import TRAY_COLUMNS, TRAY_LIMIT, EditorWidget
-from snaptray.items import item_from_dict
-from snaptray.library import Library
+from snagpak.canvas import CanvasView
+from snagpak.config import Settings
+from snagpak.editor import TRAY_COLUMNS, TRAY_LIMIT, EditorWidget
+from snagpak.items import item_from_dict
+from snagpak.library import Library
 
 
 # ------------------------------------------------------------------ helpers
@@ -374,7 +374,7 @@ def test_tray_twelve_columns_fit_after_resize_cycles(editor30, qapp):
 
 
 def test_main_window_tray_twelve_columns_fit_with_library_sidebar(qapp, tmp_path):
-    from snaptray.main_window import MainWindow
+    from snagpak.main_window import MainWindow
     lib = Library(tmp_path / "libmw")
     ids = [lib.add_capture(_img(i), f"Screenshot 2026-12-23 {i:02d}") for i in range(30)]
     mw = MainWindow(lib, Settings())

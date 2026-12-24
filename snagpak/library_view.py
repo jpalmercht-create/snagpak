@@ -13,7 +13,7 @@ from .qt import (QAbstractItemView, QComboBox, QFileDialog, QFormLayout, QHBoxLa
 
 from .icons import icon
 
-MIME = "application/x-snaptray-capture-ids"
+MIME = "application/x-snagpak-capture-ids"
 ROLE = Qt.ItemDataRole.UserRole
 
 

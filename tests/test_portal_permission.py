@@ -1,13 +1,13 @@
-"""Portal screenshot permission for app-menu / shortcut launches (app ID 'snaptray')."""
+"""Portal screenshot permission for app-menu / shortcut launches (app ID 'snagpak')."""
 from __future__ import annotations
 
 import subprocess
 
 import pytest
-from snaptray.qt import QColor, QImage
-from snaptray.qt import QApplication
+from snagpak.qt import QColor, QImage
+from snagpak.qt import QApplication
 
-from snaptray import capture as cap
+from snagpak import capture as cap
 
 
 @pytest.fixture(scope="session")
@@ -29,7 +29,7 @@ def test_permission_uses_qtdbus_first(monkeypatch):
     monkeypatch.setattr(cap, "_permission_via_qtdbus", lambda app, t: calls.append(("qt", app)) or True)
     monkeypatch.setattr(cap, "_permission_via_gdbus", lambda app, t: calls.append(("gdbus", app)) or True)
     assert cap.ensure_portal_screenshot_permission() is True
-    assert calls == [("qt", "snaptray")]
+    assert calls == [("qt", "snagpak")]
 
 
 def test_permission_falls_back_to_gdbus(monkeypatch):
@@ -42,10 +42,10 @@ def test_permission_falls_back_to_gdbus(monkeypatch):
         return subprocess.CompletedProcess(cmd, 0, "()", "")
     monkeypatch.setattr(cap.shutil, "which", lambda n: "/usr/bin/gdbus" if n == "gdbus" else None)
     monkeypatch.setattr(cap.subprocess, "run", fake_run)
-    assert cap.ensure_portal_screenshot_permission("snaptray") is True
+    assert cap.ensure_portal_screenshot_permission("snagpak") is True
     cmd = seen["cmd"]
-    assert cmd[-6:] == ["SetPermission", "screenshot", "true", "screenshot", "snaptray", "['yes']"] or \
-        cmd[-5:] == ["screenshot", "true", "screenshot", "snaptray", "['yes']"]
+    assert cmd[-6:] == ["SetPermission", "screenshot", "true", "screenshot", "snagpak", "['yes']"] or \
+        cmd[-5:] == ["screenshot", "true", "screenshot", "snagpak", "['yes']"]
     assert "org.freedesktop.impl.portal.PermissionStore" in cmd
     assert seen["timeout"] == 2.0
 
@@ -91,7 +91,7 @@ def test_silent_grab_grants_permission_before_retry(qapp, monkeypatch):
     flag = {"granted": False}
     order = []
 
-    def grant(app_id="snaptray"):
+    def grant(app_id="snagpak"):
         order.append(app_id)
         flag["granted"] = True
         return True
@@ -99,14 +99,14 @@ def test_silent_grab_grants_permission_before_retry(qapp, monkeypatch):
     portal = Portal(flag)
     img, name = cap.grab_fullscreen_silent(cap.CaptureEngine(backends={"portal": portal}))
     assert name == "portal" and img is not None and not img.isNull()
-    assert order == ["snaptray"]
+    assert order == ["snagpak"]
     assert portal.calls == [("fullscreen", False), ("fullscreen", False)]
 
 
 def test_silent_grab_permission_failure_keeps_fallbacks(qapp, monkeypatch):
     monkeypatch.setattr(cap.time, "sleep", lambda s: None)
     flag = {"granted": False}
-    monkeypatch.setattr(cap, "ensure_portal_screenshot_permission", lambda app_id="snaptray": False)
+    monkeypatch.setattr(cap, "ensure_portal_screenshot_permission", lambda app_id="snagpak": False)
     monkeypatch.setattr(cap.shutil, "which", lambda n: None)
 
     class Blank:
@@ -121,6 +121,6 @@ def test_silent_grab_permission_failure_keeps_fallbacks(qapp, monkeypatch):
 def test_silent_grab_success_does_not_touch_permission_store(qapp, monkeypatch):
     flag = {"granted": True}
     called = []
-    monkeypatch.setattr(cap, "ensure_portal_screenshot_permission", lambda app_id="snaptray": called.append(1) or True)
+    monkeypatch.setattr(cap, "ensure_portal_screenshot_permission", lambda app_id="snagpak": called.append(1) or True)
     img, name = cap.grab_fullscreen_silent(cap.CaptureEngine(backends={"portal": Portal(flag)}))
     assert name == "portal" and called == []

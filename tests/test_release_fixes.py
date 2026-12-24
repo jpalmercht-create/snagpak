@@ -8,20 +8,20 @@ import sys
 import time
 
 import pytest
-from snaptray.qt import QPointF, Qt
-from snaptray.qt import QColor, QImage
-from snaptray.qt import QApplication, QMenu
+from snagpak.qt import QPointF, Qt
+from snagpak.qt import QColor, QImage
+from snagpak.qt import QApplication, QMenu
 
-from snaptray import capture as cap
-from snaptray import config
-from snaptray import ipc
-from snaptray.canvas import (SNAPTRAY_ITEMS_MIME, CanvasScene, clipboard_has_snaptray_items,
+from snagpak import capture as cap
+from snagpak import config
+from snagpak import ipc
+from snagpak.canvas import (SNAGPAK_ITEMS_MIME, CanvasScene, clipboard_has_snagpak_items,
                              clipboard_image)
-from snaptray.config import Settings
-from snaptray.editor import EditorWidget
-from snaptray.items import ImageItem
-from snaptray.library import Library
-from snaptray.region_overlay import RegionCaptureOverlay
+from snagpak.config import Settings
+from snagpak.editor import EditorWidget
+from snagpak.items import ImageItem
+from snagpak.library import Library
+from snagpak.region_overlay import RegionCaptureOverlay
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -70,19 +70,19 @@ def test_ipc_message_roundtrip():
 
 
 def test_ipc_default_name_and_env_override(monkeypatch):
-    monkeypatch.delenv("SNAPTRAY_IPC_NAME", raising=False)
+    monkeypatch.delenv("SNAGPAK_IPC_NAME", raising=False)
     if hasattr(os, "getuid"):
-        assert ipc.default_server_name() == f"snaptray-ipc-{os.getuid()}"
+        assert ipc.default_server_name() == f"snagpak-ipc-{os.getuid()}"
     else:  # Windows
         import getpass
         import re
-        assert ipc.default_server_name() == "snaptray-ipc-" + re.sub(r"[^A-Za-z0-9_.-]", "_", getpass.getuser())
-    monkeypatch.setenv("SNAPTRAY_IPC_NAME", "custom-name")
+        assert ipc.default_server_name() == "snagpak-ipc-" + re.sub(r"[^A-Za-z0-9_.-]", "_", getpass.getuser())
+    monkeypatch.setenv("SNAGPAK_IPC_NAME", "custom-name")
     assert ipc.default_server_name() == "custom-name"
 
 
 def test_ipc_server_receives_forwarded_command(qapp, tmp_path):
-    name = f"snaptray-test-{os.getpid()}-{tmp_path.name}"
+    name = f"snagpak-test-{os.getpid()}-{tmp_path.name}"
     srv = ipc.SingleInstanceServer(name)
     assert srv.listen()
     got = []
@@ -96,7 +96,7 @@ def test_ipc_server_receives_forwarded_command(qapp, tmp_path):
 
 
 def test_ipc_no_server_returns_false_and_stale_socket_is_replaced(qapp, tmp_path):
-    name = f"snaptray-stale-{os.getpid()}-{tmp_path.name}"
+    name = f"snagpak-stale-{os.getpid()}-{tmp_path.name}"
     assert not ipc.send_to_running_instance(ipc.encode_message("region"), name)
     # simulate a stale socket left by a crashed instance (abstract sockets vanish with
     # the process on Linux, but a filesystem socket file can remain)
@@ -120,15 +120,15 @@ def test_ipc_no_server_returns_false_and_stale_socket_is_replaced(qapp, tmp_path
 
 
 def _launch(args, env, timeout=20):
-    return subprocess.run([sys.executable, "-m", "snaptray", *args], cwd=ROOT, env=env,
+    return subprocess.run([sys.executable, "-m", "snagpak", *args], cwd=ROOT, env=env,
                           capture_output=True, text=True, timeout=timeout)
 
 
 def test_second_launch_forwards_to_running_instance_and_exits(qapp, tmp_path):
-    name = f"snaptray-proc-{os.getpid()}"
-    env = dict(os.environ, QT_QPA_PLATFORM="offscreen", SNAPTRAY_IPC_NAME=name,
-               SNAPTRAY_DATA_DIR=str(tmp_path / "primary"))
-    primary = subprocess.Popen([sys.executable, "-m", "snaptray"], cwd=ROOT, env=env,
+    name = f"snagpak-proc-{os.getpid()}"
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen", SNAGPAK_IPC_NAME=name,
+               SNAGPAK_DATA_DIR=str(tmp_path / "primary"))
+    primary = subprocess.Popen([sys.executable, "-m", "snagpak"], cwd=ROOT, env=env,
                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     try:
         # wait until the primary is listening
@@ -155,10 +155,10 @@ def test_second_launch_forwards_to_running_instance_and_exits(qapp, tmp_path):
 
 def test_fresh_capture_launch_keeps_window_hidden(qapp, tmp_path, monkeypatch):
     """--capture on a fresh instance must not show the main window before capturing."""
-    from snaptray import app as appmod
-    from snaptray.main_window import MainWindow
-    monkeypatch.setenv("SNAPTRAY_NO_IPC", "1")
-    monkeypatch.setenv("SNAPTRAY_DATA_DIR", str(tmp_path))
+    from snagpak import app as appmod
+    from snagpak.main_window import MainWindow
+    monkeypatch.setenv("SNAGPAK_NO_IPC", "1")
+    monkeypatch.setenv("SNAGPAK_DATA_DIR", str(tmp_path))
     seen = {}
 
     def fake_capture(self, mode, delay=None, *a, **k):
@@ -204,18 +204,18 @@ def test_region_overlay_has_no_tool_flag(qapp):
 
 
 def test_region_overlay_shown_fullscreen_on_wayland(qapp, tmp_path, monkeypatch):
-    from snaptray.main_window import MainWindow
-    monkeypatch.setenv("SNAPTRAY_DATA_DIR", str(tmp_path))
+    from snagpak.main_window import MainWindow
+    monkeypatch.setenv("SNAGPAK_DATA_DIR", str(tmp_path))
     w = MainWindow(Library(tmp_path / "lib"), Settings())
     calls = []
     monkeypatch.setattr(RegionCaptureOverlay, "showFullScreen", lambda self: calls.append("full"))
     monkeypatch.setattr(RegionCaptureOverlay, "show", lambda self: calls.append("show"))
-    monkeypatch.setattr("snaptray.main_window.session_info", lambda: {"wayland": True})
+    monkeypatch.setattr("snagpak.main_window.session_info", lambda: {"wayland": True})
     w._show_region_overlay(img(300, 200), None, False)
     assert calls == ["full"]
     w._region_overlay = None
     calls.clear()
-    monkeypatch.setattr("snaptray.main_window.session_info", lambda: {"wayland": False})
+    monkeypatch.setattr("snagpak.main_window.session_info", lambda: {"wayland": False})
     w._show_region_overlay(img(300, 200), None, False)
     assert calls == ["show"]
     w.close()
@@ -293,7 +293,7 @@ def menu_for(editor, scene_pos, monkeypatch):
         captured["menu"] = self
         return None
     monkeypatch.setattr(QMenu, "exec", fake_exec)
-    from snaptray.qt import QContextMenuEvent
+    from snagpak.qt import QContextMenuEvent
     vp_pos = editor.view.mapFromScene(scene_pos)
     ev = QContextMenuEvent(QContextMenuEvent.Reason.Mouse, vp_pos, editor.view.viewport().mapToGlobal(vp_pos))
     QApplication.sendEvent(editor.view.viewport(), ev)
@@ -324,7 +324,7 @@ def test_right_click_on_floating_element_copies_only_that_element(editor, monkey
     assert ra.isSelected()
     assert trigger(cap_, "Copy")
     mime = QApplication.clipboard().mimeData()
-    assert mime.hasFormat(SNAPTRAY_ITEMS_MIME) and mime.hasFormat("image/png")
+    assert mime.hasFormat(SNAGPAK_ITEMS_MIME) and mime.hasFormat("image/png")
     im = clipboard_image()
     assert im is not None and im.hasAlphaChannel()
     # tight crop around one 120x80 rect, not the whole 800x600 canvas
@@ -344,14 +344,14 @@ def test_right_click_on_background_copies_whole_image(editor, monkeypatch):
     assert trigger(cap_, "Copy")
     im = clipboard_image()
     assert im.size() == sc.render_composite().size()
-    assert not clipboard_has_snaptray_items()
+    assert not clipboard_has_snagpak_items()
     assert im.pixelColor(150, 130) == QColor("#ffff0000")
 
 
 def test_right_click_in_marquee_copies_marquee(editor, monkeypatch):
     ed = editor
     sc = ed.scene
-    sc.set_marquee(__import__("snaptray.qt", fromlist=["QRectF"]).QRectF(50, 50, 200, 100))
+    sc.set_marquee(__import__("snagpak.qt", fromlist=["QRectF"]).QRectF(50, 50, 200, 100))
     cap_ = menu_for(ed, QPointF(100, 100), monkeypatch)
     texts = [t for t, _ in cap_["actions"]]
     assert "Copy" in texts and "Clear Selection" in texts
@@ -360,7 +360,7 @@ def test_right_click_in_marquee_copies_marquee(editor, monkeypatch):
     assert (im.width(), im.height()) == (200, 100)
 
 
-def test_paste_snaptray_items_restores_editable_element(editor):
+def test_paste_snagpak_items_restores_editable_element(editor):
     ed = editor
     sc = ed.scene
     a = sc.add_annotation("rect", 100, 100, rect=[0, 0, 120, 80], fill="#ffff0000")
@@ -383,9 +383,9 @@ def test_paste_snaptray_items_restores_editable_element(editor):
 def test_paste_plain_image_falls_back_to_image_layer(editor):
     ed = editor
     sc = ed.scene
-    from snaptray.canvas import copy_image_to_clipboard
+    from snagpak.canvas import copy_image_to_clipboard
     copy_image_to_clipboard(img(50, 40, "#ff123456"))
-    assert not clipboard_has_snaptray_items()
+    assert not clipboard_has_snagpak_items()
     uid = sc.paste_from_clipboard(QPointF(10, 10))
     assert isinstance(sc.item_by_uid(uid), ImageItem)
 
@@ -397,20 +397,20 @@ def test_ctrl_c_copies_selected_element_or_whole_image(editor):
     ea = sc.item_by_uid(a)
     sc.clearSelection()
     ea.setSelected(True)
-    from snaptray.qt import QKeyEvent
-    from snaptray.qt import QEvent
+    from snagpak.qt import QKeyEvent
+    from snagpak.qt import QEvent
     ev = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_C, Qt.KeyboardModifier.ControlModifier)
     sc.keyPressEvent(ev)
-    assert clipboard_has_snaptray_items()
+    assert clipboard_has_snagpak_items()
     im = clipboard_image()
     assert im.width() < 200
     sc.clearSelection()
     sc.keyPressEvent(QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_C, Qt.KeyboardModifier.ControlModifier))
-    assert not clipboard_has_snaptray_items()
+    assert not clipboard_has_snagpak_items()
     assert clipboard_image().size() == sc.render_composite().size()
 
 
-def test_paste_enabled_when_clipboard_has_snaptray_items(editor, monkeypatch):
+def test_paste_enabled_when_clipboard_has_snagpak_items(editor, monkeypatch):
     ed = editor
     sc = ed.scene
     a = sc.add_annotation("rect", 100, 100, rect=[0, 0, 60, 40])
@@ -431,8 +431,8 @@ def _tray_with_items(editor):
 
 
 def test_tray_hover_shows_delete_button_and_leave_hides(editor):
-    from snaptray.qt import QEvent, QPointF
-    from snaptray.qt import QMouseEvent
+    from snagpak.qt import QEvent, QPointF
+    from snagpak.qt import QMouseEvent
     ed = editor
     tray = _tray_with_items(ed)
     if tray.count() == 0:
@@ -461,9 +461,9 @@ def test_tray_hover_shows_delete_button_and_leave_hides(editor):
 
 
 def test_tray_delete_button_click_emits_delete_without_selecting(editor):
-    from snaptray.qt import QEvent, QPointF
-    from snaptray.qt import QMouseEvent
-    from snaptray.qt import QTest
+    from snagpak.qt import QEvent, QPointF
+    from snagpak.qt import QMouseEvent
+    from snagpak.qt import QTest
     ed = editor
     tray = _tray_with_items(ed)
     assert tray.count() >= 1

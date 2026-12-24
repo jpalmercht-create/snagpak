@@ -1,30 +1,32 @@
-"""Branding tests: the SnapTray app logo is used for windows and the system tray."""
+"""Tests for the SnagPak vibrant electric-blue double-screen app logo & branding assets."""
 from pathlib import Path
 
-from snaptray.icons import app_icon, app_logo_pixmap
-from snaptray.qt import QColor
+from snagpak.icons import app_icon, app_logo_pixmap
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def _is_cyan(c: QColor) -> bool:
-    return c.blue() > 200 and c.green() > 150 and c.red() < 90 and c.alpha() > 200
+def _is_electric_blue(c) -> bool:
+    return c.alpha() == 255 and c.blue() >= 150 and c.blue() > c.red() + 80
+
+
+def _is_neon_mint(c) -> bool:
+    return c.alpha() == 255 and c.green() >= 180 and c.green() > c.red() + 100
+
+
+def _is_pure_black_squircle(c) -> bool:
+    return c.alpha() == 255 and c.red() <= 20 and c.green() <= 20 and c.blue() <= 25
 
 
 def test_app_logo_pixmap_matches_new_branding(qapp):
     pm = app_logo_pixmap(256)
     img = pm.toImage()
     assert (img.width(), img.height()) == (256, 256)
-    assert img.pixelColor(0, 0).alpha() == 0  # transparent outside the rounded square
-    bg = img.pixelColor(40, 40)
-    assert bg.alpha() == 255 and bg.blue() > bg.red() and bg.red() < 30  # dark navy
-    # cyan lightning bolt near the centre and cyan bracket strokes
-    assert any(_is_cyan(img.pixelColor(x, y)) for x in range(110, 150) for y in range(120, 140))
-    assert _is_cyan(img.pixelColor(48, 70)) or _is_cyan(img.pixelColor(49, 70))
-    # bottom-right corner area has no watermark: matches the bottom-left corner area
-    br = img.pixelColor(215, 215)
-    bl = img.pixelColor(40, 215)
-    assert abs(br.red() - bl.red()) <= 3 and abs(br.blue() - bl.blue()) <= 3
+    assert img.pixelColor(0, 0).alpha() == 0
+    bg = img.pixelColor(32, 32)
+    assert _is_pure_black_squircle(bg), bg.name()
+    assert any(_is_electric_blue(img.pixelColor(x, y)) for x in range(80, 180, 4) for y in range(100, 180, 4))
+    assert any(_is_neon_mint(img.pixelColor(x, y)) for x in range(60, 180, 2) for y in range(90, 200, 2))
 
 
 def test_app_icon_has_multiple_sizes(qapp):
@@ -35,7 +37,7 @@ def test_app_icon_has_multiple_sizes(qapp):
 
 
 def test_main_window_and_tray_use_app_icon(qapp, library):
-    from snaptray.main_window import MainWindow
+    from snagpak.main_window import MainWindow
     w = MainWindow(library=library)
     try:
         assert not w.windowIcon().isNull()
@@ -47,13 +49,16 @@ def test_main_window_and_tray_use_app_icon(qapp, library):
 
 
 def test_packaged_logo_assets_are_new_branding():
-    from snaptray.qt import QImage
-    svg = (ROOT / "assets" / "snaptray.svg").read_text()
-    assert "#07101f" in svg and "#00ccfe" in svg
-    assert (ROOT / "data" / "snaptray.svg").read_text() == svg
-    for name in ("assets/snaptray-256.png", "assets/snaptray-128.png"):
+    from snagpak.qt import QImage
+    svg = (ROOT / "assets" / "snagpak.svg").read_text(encoding="utf-8")
+    assert "data:image/png;base64," in svg
+    assert (ROOT / "data" / "snagpak.svg").read_text(encoding="utf-8") == svg
+    assert (ROOT / "assets" / "snagpak.ico").is_file()
+    assert (ROOT / "snagpak" / "logo.png").is_file()
+    for sz in (16, 24, 32, 48, 64, 128, 256, 512):
+        name = f"assets/snagpak-{sz}.png"
         img = QImage(str(ROOT / name))
-        assert not img.isNull()
-        assert img.pixelColor(0, 0).alpha() == 0
-        c = img.pixelColor(img.width() // 2, int(img.height() * 0.56))
-        assert _is_cyan(c), (name, c.name())
+        assert not img.isNull(), name
+        assert (img.width(), img.height()) == (sz, sz)
+        # Corner outside rounded squircle is transparent (allow tiny LANCZOS filter bleed at 16px)
+        assert img.pixelColor(0, 0).alpha() <= 4, (name, img.pixelColor(0, 0).alpha())

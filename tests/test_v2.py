@@ -1,23 +1,23 @@
-"""Comprehensive test suite for all SnapTray v2 features."""
+"""Comprehensive test suite for all SnagPak v2 features."""
 from __future__ import annotations
 
 from datetime import datetime
 from pathlib import Path
 
-from snaptray.qt import QEvent, QPointF, QRect, QRectF, Qt
-from snaptray.qt import QColor, QImage, QKeyEvent, QKeySequence, QMouseEvent, QPainter
-from snaptray.qt import QApplication
+from snagpak.qt import QEvent, QPointF, QRect, QRectF, Qt
+from snagpak.qt import QColor, QImage, QKeyEvent, QKeySequence, QMouseEvent, QPainter
+from snagpak.qt import QApplication
 
 from conftest import make_image
-from snaptray import config, effects
-from snaptray.canvas import (CanvasScene, CanvasView, clipboard_image,
+from snagpak import config, effects
+from snagpak.canvas import (CanvasScene, CanvasView, clipboard_image,
                              copy_image_to_clipboard)
-from snaptray.editor import CanvasSizeDialog, export_image
-from snaptray.items import (ARROW_CAPS, BLUR_MODES, LINE_STYLES, SHAPE_KINDS,
+from snagpak.editor import CanvasSizeDialog, export_image
+from snagpak.items import (ARROW_CAPS, BLUR_MODES, LINE_STYLES, SHAPE_KINDS,
                             STEP_SHAPES, ArrowItem, BlurItem, HighlightItem,
                             ImageItem, StepItem, TextItem)
-from snaptray.library import Library
-from snaptray.main_window import MainWindow
+from snagpak.library import Library
+from snagpak.main_window import MainWindow
 
 
 def drag(qapp, view, a, b):
@@ -320,7 +320,7 @@ def test_expanded_effects_whole_image_and_single_item(qapp):
 
 # ------------------------------------------------------------------ 7. Disk Mirroring & Default Open Sidebar
 def test_disk_mirroring_and_subfolder_queries(qapp, tmp_path):
-    root = tmp_path / "SnapTray"
+    root = tmp_path / "SnagPak"
     lib = Library(root)
     f_year = lib.create_folder("2026")
     f_dec = lib.create_folder("December", parent_id=f_year)
@@ -357,9 +357,9 @@ def test_disk_mirroring_and_subfolder_queries(qapp, tmp_path):
     lib.close()
 
 
-def test_default_storage_dir_is_pictures_snaptray(monkeypatch):
-    monkeypatch.delenv("SNAPTRAY_DATA_DIR", raising=False)
-    assert config.default_storage_dir() == Path.home() / "Pictures" / "SnapTray"
+def test_default_storage_dir_is_pictures_snagpak(monkeypatch):
+    monkeypatch.delenv("SNAGPAK_DATA_DIR", raising=False)
+    assert config.default_storage_dir() == Path.home() / "Pictures" / "SnagPak"
 
 
 def test_sidebar_default_open_and_print_screen_shortcut(qapp, data_dir):

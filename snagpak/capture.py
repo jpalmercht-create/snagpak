@@ -32,7 +32,7 @@ REQUEST_IFACE = "org.freedesktop.portal.Request"
 
 
 def is_flatpak() -> bool:
-    """True when SnapTray runs inside a Flatpak sandbox."""
+    """True when SnagPak runs inside a Flatpak sandbox."""
     return os.path.exists("/.flatpak-info")
 
 
@@ -184,7 +184,7 @@ class PortalBackend:
     def capture(self, mode: str, interactive: bool | None = None,
                 timeout_ms: int | None = None) -> QImage:
         """timeout_ms overrides how long to wait for a non-interactive response."""
-        token = f"snaptray{int(time.time() * 1000)}{os.getpid()}"
+        token = f"snagpak{int(time.time() * 1000)}{os.getpid()}"
         if interactive is None:
             interactive = mode in ("region", "window")
         options = {"handle_token": token, "interactive": interactive, "modal": bool(interactive)}
@@ -243,7 +243,7 @@ class CommandBackend:
         raise NotImplementedError
 
     def capture(self, mode: str) -> QImage:
-        fd, out = tempfile.mkstemp(suffix=".png", prefix="snaptray-")
+        fd, out = tempfile.mkstemp(suffix=".png", prefix="snagpak-")
         os.close(fd)
         os.unlink(out)
         try:
@@ -578,7 +578,7 @@ def _looks_blank(img: QImage) -> bool:
 
 
 def _command_fullscreen(binary_cmd: list[str]) -> QImage:
-    fd, out = tempfile.mkstemp(suffix=".png", prefix="snaptray-full-")
+    fd, out = tempfile.mkstemp(suffix=".png", prefix="snagpak-full-")
     os.close(fd)
     os.unlink(out)
     try:
@@ -633,13 +633,13 @@ def _permission_via_gdbus(app_id: str, timeout_s: float) -> bool:
         return False
 
 
-def ensure_portal_screenshot_permission(app_id: str = "snaptray", timeout_s: float = 2.0) -> bool:
-    """Grant SnapTray permission for non-interactive portal screenshots.
+def ensure_portal_screenshot_permission(app_id: str = "snagpak", timeout_s: float = 2.0) -> bool:
+    """Grant SnagPak permission for non-interactive portal screenshots.
 
-    When launched from the app menu or a GNOME shortcut, the portal knows SnapTray
-    by its desktop app ID ("snaptray"). Without a stored permission, a silent
+    When launched from the app menu or a GNOME shortcut, the portal knows SnagPak
+    by its desktop app ID ("snagpak"). Without a stored permission, a silent
     Screenshot(interactive=False) needs an access dialog, which fails while the
-    SnapTray window is hidden ("Only the focused app is allowed to show a system
+    SnagPak window is hidden ("Only the focused app is allowed to show a system
     access dialog", portal response code 2). Storing 'yes' for the app ID in the
     portal PermissionStore lets the silent grab succeed.
 
@@ -652,7 +652,7 @@ def ensure_portal_screenshot_permission(app_id: str = "snaptray", timeout_s: flo
             return True
         ok2 = _permission_via_gdbus(app_id, timeout_s)
         if not ok2:
-            print(f"[snaptray] could not set portal screenshot permission for {app_id!r}",
+            print(f"[snagpak] could not set portal screenshot permission for {app_id!r}",
                   file=sys.stderr, flush=True)
         return bool(ok2)
     except Exception:
@@ -693,7 +693,7 @@ def grab_fullscreen_silent(engine: "CaptureEngine | None" = None, env=None) -> t
 
     def log_failures():
         for f in failures:
-            print(f"[snaptray] silent fullscreen grab fallback: {f}", file=sys.stderr, flush=True)
+            print(f"[snagpak] silent fullscreen grab fallback: {f}", file=sys.stderr, flush=True)
         failures.clear()
 
     win_backend = backends.get("windows") if backends else (WindowsCaptureBackend() if sys.platform == "win32" else None)
@@ -720,14 +720,14 @@ def grab_fullscreen_silent(engine: "CaptureEngine | None" = None, env=None) -> t
         if img is None and failures and not failures[-1].endswith(": cancelled"):
             log_failures()
             # Launched from the app menu / shortcut: the portal may refuse the silent
-            # grab because no screenshot permission is stored for app ID "snaptray".
+            # grab because no screenshot permission is stored for app ID "snagpak".
             if engine is not None:
                 engine.last_silent_portal_errors = list(failures)
             granted = ensure_portal_screenshot_permission()
             if engine is not None:
                 engine.last_silent_permission_result = bool(granted)
             if granted:
-                print("[snaptray] granted portal screenshot permission for 'snaptray'; retrying",
+                print("[snagpak] granted portal screenshot permission for 'snagpak'; retrying",
                       file=sys.stderr, flush=True)
             time.sleep(0.15)
             img = attempt("portal-retry", p)

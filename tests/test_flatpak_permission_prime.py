@@ -1,23 +1,23 @@
 """Flatpak first-capture permission prime: inside Flatpak, GNOME only shows its
-one-time "Allow SnapTray to take screenshots?" dialog while SnapTray is the focused
+one-time "Allow SnagPak to take screenshots?" dialog while SnagPak is the focused
 app. So the very first silent capture asks the portal BEFORE the window is hidden,
-while SnapTray is still visible and focused, then discards that frame, hides, and
+while SnagPak is still visible and focused, then discards that frame, hides, and
 grabs cleanly. Later captures skip the prime."""
 from __future__ import annotations
 
 import json
 
 import pytest
-from snaptray.qt import QTimer
-from snaptray.qt import QColor, QImage
-from snaptray.qt import QApplication
+from snagpak.qt import QTimer
+from snagpak.qt import QColor, QImage
+from snagpak.qt import QApplication
 
-from snaptray import capture as cap
-from snaptray import main_window as mw
-from snaptray.capture import CaptureCancelled, CaptureError
-from snaptray.config import Settings
-from snaptray.library import Library
-from snaptray.main_window import MainWindow
+from snagpak import capture as cap
+from snagpak import main_window as mw
+from snagpak.capture import CaptureCancelled, CaptureError
+from snagpak.config import Settings
+from snagpak.library import Library
+from snagpak.main_window import MainWindow
 
 
 def picture(color="#336699"):
@@ -59,7 +59,7 @@ class FlatpakPortal:
             raise CaptureError("portal response code 2")
         if self.answer == "allow":
             self.granted = True
-            return picture("#aa2200")          # priming frame (SnapTray visible in it)
+            return picture("#aa2200")          # priming frame (SnagPak visible in it)
         if self.answer == "cancel":
             raise CaptureCancelled("cancelled")
         raise CaptureError("portal response code 2")
@@ -72,12 +72,12 @@ class NoQt:
 
 @pytest.fixture
 def win(qapp, tmp_path, monkeypatch):
-    monkeypatch.setenv("SNAPTRAY_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("SNAGPAK_DATA_DIR", str(tmp_path))
     monkeypatch.setattr(cap.time, "sleep", lambda s: None)
     monkeypatch.setattr(cap.shutil, "which", lambda n: None)
     monkeypatch.setattr(cap, "QtScreenBackend", NoQt)
     # Inside the sandbox the PermissionStore cannot be written.
-    monkeypatch.setattr(cap, "ensure_portal_screenshot_permission", lambda app_id="snaptray": False)
+    monkeypatch.setattr(cap, "ensure_portal_screenshot_permission", lambda app_id="snagpak": False)
     monkeypatch.setattr(QTimer, "singleShot",
                         staticmethod(lambda ms, fn: fn() if callable(fn) and ms >= 300 else None))
     w = MainWindow(Library(tmp_path / "lib"), Settings())
@@ -152,7 +152,7 @@ def test_flatpak_first_capture_primes_before_hide(win, monkeypatch, tmp_path):
     assert saved_flag(tmp_path) is True
     ov = w._region_overlay
     assert ov is not None and not w.isVisible()
-    # The priming frame (with SnapTray in it) was discarded; the overlay uses the clean frame.
+    # The priming frame (with SnagPak in it) was discarded; the overlay uses the clean frame.
     assert same(ov.image, picture("#336699"))
     assert not same(ov.image, picture("#aa2200"))
     ov.region_selected.emit(picture())

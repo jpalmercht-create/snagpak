@@ -3,8 +3,8 @@ requires = ["setuptools>=61"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "snaptray"
-version = "3.4.8"
+name = "snagpak"
+version = "4.0.0"
 description = "Screen capture, annotation editor and capture library for Linux (Wayland-friendly)"
 readme = "README.md"
 license = { text = "MIT" }
@@ -15,10 +15,13 @@ dependencies = ["PyQt6>=6.4", "Pillow>=9.0"]
 dev = ["pytest>=7"]
 
 [project.scripts]
-snaptray = "snaptray.app:main"
+snagpak = "snagpak.app:main"
 
 [tool.setuptools]
-packages = ["snaptray"]
+packages = ["snagpak"]
+
+[tool.setuptools.package-data]
+snagpak = ["logo.png"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

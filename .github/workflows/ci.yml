@@ -36,7 +36,7 @@ jobs:
         run: python -m pytest -q --no-header -p no:cacheprovider tests
 
       - name: Check desktop entry
-        run: desktop-file-validate packaging/snaptray.desktop
+        run: desktop-file-validate packaging/snagpak.desktop
 
   test-windows:
     runs-on: windows-latest
@@ -56,7 +56,7 @@ jobs:
 
       - name: Run tests
         env:
-          SNAPTRAY_QT_API: pyqt5
+          SNAGPAK_QT_API: pyqt5
           QT_QPA_PLATFORM: offscreen
           # Qt's offscreen plugin on Windows finds no fonts unless the font dir is set.
           QT_QPA_FONTDIR: C:\Windows\Fonts

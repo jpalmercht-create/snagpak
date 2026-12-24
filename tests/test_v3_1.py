@@ -1,23 +1,23 @@
-"""Tests for SnapTray v3.1: instant region capture overlay, right-side Library
+"""Tests for SnagPak v3.1: instant region capture overlay, right-side Library
 sidebar, and Step / Callout font color editing."""
 from __future__ import annotations
 
 import pytest
-from snaptray.qt import QPoint, QRect, Qt
-from snaptray.qt import QColor, QImage, QPainter
-from snaptray.qt import QTest
-from snaptray.qt import QApplication
+from snagpak.qt import QPoint, QRect, Qt
+from snagpak.qt import QColor, QImage, QPainter
+from snagpak.qt import QTest
+from snagpak.qt import QApplication
 
-import snaptray
-from snaptray import capture as cap
-from snaptray.canvas import CanvasScene
-from snaptray.config import Settings
-from snaptray.editor import EditorWidget
-from snaptray.hover_box import ColorSwatchButton
-from snaptray.items import CalloutItem, StepItem, item_from_dict
-from snaptray.library import Library
-from snaptray.main_window import MainWindow
-from snaptray.region_overlay import RegionCaptureOverlay
+import snagpak
+from snagpak import capture as cap
+from snagpak.canvas import CanvasScene
+from snagpak.config import Settings
+from snagpak.editor import EditorWidget
+from snagpak.hover_box import ColorSwatchButton
+from snagpak.items import CalloutItem, StepItem, item_from_dict
+from snagpak.library import Library
+from snagpak.main_window import MainWindow
+from snagpak.region_overlay import RegionCaptureOverlay
 
 
 @pytest.fixture(scope="session")
@@ -46,7 +46,7 @@ def overlay(img=None) -> RegionCaptureOverlay:
 
 
 def test_version_is_3_1_0():
-    assert snaptray.__version__ in ("3.1.0", "3.2.0", "3.3.0", "3.4.0", "3.4.1", "3.4.2", "3.4.4", "3.4.5", "3.4.6", "3.4.7", "3.4.8")
+    assert snagpak.__version__ in ("3.1.0", "3.2.0", "3.3.0", "3.4.0", "3.4.1", "3.4.2", "3.4.4", "3.4.5", "3.4.6", "3.4.7", "3.4.8", "4.0.0")
 
 
 # ============================================================ 1. Region overlay
@@ -162,10 +162,10 @@ def test_region_capture_opens_overlay_and_delivers_on_release(qapp, data_dir, mo
     w.resize(1400, 900)
     w.show()
     qapp.processEvents()
-    from snaptray.region_overlay import virtual_desktop_geometry
+    from snagpak.region_overlay import virtual_desktop_geometry
     vg = virtual_desktop_geometry()
     full = desktop_image(vg.width(), vg.height())   # 1 frozen pixel per logical pixel
-    monkeypatch.setattr("snaptray.main_window.grab_fullscreen_silent", lambda eng: (QImage(full), "portal"))
+    monkeypatch.setattr("snagpak.main_window.grab_fullscreen_silent", lambda eng: (QImage(full), "portal"))
     interactive_calls = []
     monkeypatch.setattr(w.engine, "capture", lambda mode: interactive_calls.append(mode))
     before = len(lib.recent(100))
@@ -194,7 +194,7 @@ def test_region_capture_opens_overlay_and_delivers_on_release(qapp, data_dir, mo
     assert len(lib.recent(100)) == before + 1 and w.isVisible()
 
     # If no silent grab succeeds, fall back to the interactive engine capture
-    monkeypatch.setattr("snaptray.main_window.grab_fullscreen_silent", lambda eng: (None, None))
+    monkeypatch.setattr("snagpak.main_window.grab_fullscreen_silent", lambda eng: (None, None))
     monkeypatch.setattr(w.engine, "capture", lambda mode: interactive_calls.append(mode) or QImage(full))
     w._do_capture("region", "editor", False)
     assert interactive_calls == ["region"]

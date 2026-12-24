@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "scripts"))
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-os.environ["SNAPTRAY_DATA_DIR"] = tempfile.mkdtemp(prefix="snaptray-demo-v33-")
+os.environ["SNAGPAK_DATA_DIR"] = tempfile.mkdtemp(prefix="snagpak-demo-v33-")
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtTest import QTest
@@ -20,9 +20,9 @@ from PyQt6.QtWidgets import QApplication
 
 app = QApplication(sys.argv)
 from headless_demo import build_library  # noqa: E402
-from snaptray.config import Settings  # noqa: E402
-from snaptray.library import Library  # noqa: E402
-from snaptray.main_window import MainWindow  # noqa: E402
+from snagpak.config import Settings  # noqa: E402
+from snagpak.library import Library  # noqa: E402
+from snagpak.main_window import MainWindow  # noqa: E402
 
 
 def main():
@@ -47,7 +47,7 @@ def main():
     QTest.mouseDClick(ed.view.viewport(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
                       ed.view.mapFromScene(c))
     app.processEvents()
-    w.statusBar().showMessage("SnapTray v3.3: Step '8' double-clicked - inline text box + floating font edit box, Step editor bar with Text field")
+    w.statusBar().showMessage("SnagPak v3.3: Step '8' double-clicked - inline text box + floating font edit box, Step editor bar with Text field")
     app.processEvents()
     out = ROOT / "screenshots" / "editor_v3_3_step_edit.png"
     assert w.grab().save(str(out))

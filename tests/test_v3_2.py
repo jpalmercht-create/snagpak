@@ -1,22 +1,22 @@
-"""Tests for SnapTray v3.2 polish: hover/single-click vs double-click edit modes,
+"""Tests for SnagPak v3.2 polish: hover/single-click vs double-click edit modes,
 Size controls, dashed shape borders, text outline colour/thickness, and a dedicated
 contextual options bar for every tool."""
 from __future__ import annotations
 
 import pytest
-from snaptray.qt import QPoint, QPointF, Qt
-from snaptray.qt import QColor, QImage
-from snaptray.qt import QTest
-from snaptray.qt import (QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QFontComboBox,
+from snagpak.qt import QPoint, QPointF, Qt
+from snagpak.qt import QColor, QImage
+from snagpak.qt import QTest
+from snagpak.qt import (QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QFontComboBox,
                              QLabel, QPushButton, QSpinBox)
 
-import snaptray
-from snaptray.canvas import CanvasScene
-from snaptray.config import Settings
-from snaptray.editor import TOOL_SPECS, EditorWidget
-from snaptray.hover_box import ColorSwatchButton
-from snaptray.items import EllipseItem, RectItem, item_from_dict
-from snaptray.library import Library
+import snagpak
+from snagpak.canvas import CanvasScene
+from snagpak.config import Settings
+from snagpak.editor import TOOL_SPECS, EditorWidget
+from snagpak.hover_box import ColorSwatchButton
+from snagpak.items import EllipseItem, RectItem, item_from_dict
+from snagpak.library import Library
 
 
 @pytest.fixture(scope="session")
@@ -74,7 +74,7 @@ def tips(popup) -> list[str]:
 
 
 def test_version_is_3_2_0():
-    assert snaptray.__version__ in ("3.2.0", "3.3.0", "3.4.0", "3.4.1", "3.4.2", "3.4.4", "3.4.5", "3.4.6", "3.4.7", "3.4.8")
+    assert snagpak.__version__ in ("3.2.0", "3.3.0", "3.4.0", "3.4.1", "3.4.2", "3.4.4", "3.4.5", "3.4.6", "3.4.7", "3.4.8", "4.0.0")
 
 
 # ===================================================== 1. single vs double click, two edit modes

@@ -1,8 +1,8 @@
 import pytest
-from snaptray.qt import QTimer
+from snagpak.qt import QTimer
 
 from conftest import make_image
-from snaptray import capture as cap
+from snagpak import capture as cap
 
 
 class FakeTransport:
@@ -59,7 +59,7 @@ def test_portal_success_subscribes_before_call(shot):
     img = cap.PortalBackend(t, timeout_ms=3000).capture("region")
     assert (img.width(), img.height()) == (320, 200)
     assert t.calls[0]["interactive"] is True
-    assert t.subscribed[0].startswith("/org/freedesktop/portal/desktop/request/1_42/snaptray")
+    assert t.subscribed[0].startswith("/org/freedesktop/portal/desktop/request/1_42/snagpak")
 
 
 def test_portal_fullscreen_noninteractive_and_immediate(shot):
@@ -137,7 +137,7 @@ def test_command_backends_build_commands():
 
 
 def test_qt_backend_offscreen(qapp):
-    from snaptray.qt import IS_PYQT5
+    from snagpak.qt import IS_PYQT5
     b = cap.QtScreenBackend()
     assert b.available()
     img = b.capture("fullscreen")

@@ -1,26 +1,26 @@
-"""Comprehensive tests for all SnapTray v3 features and bugfixes."""
+"""Comprehensive tests for all SnagPak v3 features and bugfixes."""
 from __future__ import annotations
 
 import pytest
-from snaptray.qt import QEvent, QPointF, Qt
-from snaptray.qt import QColor, QImage
-from snaptray.qt import QTest
-from snaptray.qt import QApplication
+from snagpak.qt import QEvent, QPointF, Qt
+from snagpak.qt import QColor, QImage
+from snagpak.qt import QTest
+from snagpak.qt import QApplication
 
-import snaptray
-from snaptray.canvas import CanvasScene
-from snaptray.config import Settings
-from snaptray.editor import EditorWidget
-from snaptray.items import (CALLOUT_STYLES, DRAW_TEXTURES, CalloutItem, FreehandItem, StepItem,
+import snagpak
+from snagpak.canvas import CanvasScene
+from snagpak.config import Settings
+from snagpak.editor import EditorWidget
+from snagpak.items import (CALLOUT_STYLES, DRAW_TEXTURES, CalloutItem, FreehandItem, StepItem,
                             TextItem, item_from_dict)
-from snaptray.library import Library
+from snagpak.library import Library
 
 
 @pytest.fixture(scope="session")
 def qapp():
     app = QApplication.instance()
     if app is None:
-        app = QApplication(["snaptray-test"])
+        app = QApplication(["snagpak-test"])
     return app
 
 
@@ -48,7 +48,7 @@ def make_scene_mouse(_ev_type, pos: QPointF, btn=Qt.MouseButton.LeftButton):
 
 
 def test_version_is_3_0_0():
-    assert snaptray.__version__ in ("3.0.0", "3.1.0", "3.2.0", "3.3.0", "3.4.0", "3.4.1", "3.4.2", "3.4.4", "3.4.5", "3.4.6", "3.4.7", "3.4.8")
+    assert snagpak.__version__ in ("3.0.0", "3.1.0", "3.2.0", "3.3.0", "3.4.0", "3.4.1", "3.4.2", "3.4.4", "3.4.5", "3.4.6", "3.4.7", "3.4.8", "4.0.0")
 
 
 # ============================================================ 1. Free Draw (Float & Flat + Textures)
@@ -346,14 +346,14 @@ def test_simultaneous_hover_edit_box_during_text_and_callout_inline_edit(qapp, t
     assert ed.view.hover_popup._locked_for_inline is True
 
     # Simulate editing text + changing style via hover popup simultaneously
-    ed.view._inline_editor.setText("Hello SnapTray v3")
+    ed.view._inline_editor.setText("Hello SnagPak v3")
     ed.view.hover_popup._update("Style", font_size=30, bold=True, text_color="#FF1E88E5")
     # Inline editor MUST still be alive with the user's in-progress text intact!
     assert ed.view._inline_editor is not None
-    assert ed.view._inline_editor.text() == "Hello SnapTray v3"
+    assert ed.view._inline_editor.text() == "Hello SnagPak v3"
     ed.view._finish_inline_edit(commit=True)
     t_it = sc.item_by_uid(t_uid)
-    assert t_it.text == "Hello SnapTray v3"
+    assert t_it.text == "Hello SnagPak v3"
     assert t_it.font_size == 30 and t_it.bold is True
 
     # Callout item: simultaneous edit box with text size + text color

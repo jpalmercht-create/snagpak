@@ -1,10 +1,10 @@
-"""Qt5 / Qt6 compatibility layer for SnapTray.
+"""Qt5 / Qt6 compatibility layer for SnagPak.
 
 Linux defaults to PyQt6 (native, zero regressions).
 Windows 8.1 / 10 / 11 builds use PyQt5 (Qt 5.15, the last Qt series supporting
 Windows 8.1) and automatically fall back to PyQt5 when PyQt6 is not installed.
 
-Set SNAPTRAY_QT_API=pyqt5 or SNAPTRAY_QT_API=pyqt6 to force a binding.
+Set SNAGPAK_QT_API=pyqt5 or SNAGPAK_QT_API=pyqt6 to force a binding.
 """
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ import os
 import sys
 from typing import Any
 
-_REQUESTED = os.environ.get("SNAPTRAY_QT_API", "").strip().lower()
+_REQUESTED = os.environ.get("SNAGPAK_QT_API", "").strip().lower()
 
 
 def _load_binding():
@@ -59,7 +59,7 @@ def _load_binding():
         except ImportError as exc:
             last_err = exc
     raise ImportError(
-        f"SnapTray requires PyQt6 or PyQt5 (SNAPTRAY_QT_API={_REQUESTED!r})"
+        f"SnagPak requires PyQt6 or PyQt5 (SNAGPAK_QT_API={_REQUESTED!r})"
     ) from last_err
 
 
@@ -261,4 +261,4 @@ def __getattr__(name: str) -> Any:
             val = getattr(mod, name)
             globals()[name] = val
             return val
-    raise AttributeError(f"module 'snaptray.qt' has no attribute {name!r}")
+    raise AttributeError(f"module 'snagpak.qt' has no attribute {name!r}")

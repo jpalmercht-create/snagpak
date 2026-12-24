@@ -1,19 +1,19 @@
 #!/usr/bin/env bash
-# SnapTray per-user installer for Debian/Ubuntu/Mint/Pop!_OS, Fedora, Arch and openSUSE.
+# SnagPak per-user installer for Debian/Ubuntu/Mint/Pop!_OS, Fedora, Arch and openSUSE.
 # No root required (except optional system dependency packages).
 #
 #   ./install.sh                 install using the system python3 (needs PyQt6 + Pillow)
 #   ./install.sh --venv          create ./.venv and pip-install PyQt6 + Pillow into it
-#   ./install.sh --bind-print    also bind Print Screen to SnapTray in GNOME (Wayland)
+#   ./install.sh --bind-print    also bind Print Screen to SnagPak in GNOME (Wayland)
 #   ./install.sh --uninstall     remove the launcher, desktop entry, icons and metainfo
-#                                (your captures in ~/Pictures/SnapTray are kept)
+#                                (your captures in ~/Pictures/SnagPak are kept)
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
-APP_ID="io.github.jpalmercht_create.SnapTray"
+APP_ID="io.github.jpalmercht_create.SnagPak"
 BIN_DIR="$HOME/.local/bin"
 APPS_DIR="$HOME/.local/share/applications"
-ICON_SVG="$HOME/.local/share/icons/hicolor/scalable/apps/snaptray.svg"
+ICON_SVG="$HOME/.local/share/icons/hicolor/scalable/apps/snagpak.svg"
 ICON_PNG_DIR="$HOME/.local/share/icons/hicolor/256x256/apps"
 META_DIR="$HOME/.local/share/metainfo"
 VENV="$HERE/.venv"
@@ -41,17 +41,17 @@ refresh_caches() {
 }
 
 if [[ "$UNINSTALL" == "1" ]]; then
-  rm -f "$BIN_DIR/snaptray" "$APPS_DIR/snaptray.desktop" "$ICON_SVG" \
-        "$ICON_PNG_DIR/snaptray.png" "$META_DIR/$APP_ID.metainfo.xml"
+  rm -f "$BIN_DIR/snagpak" "$APPS_DIR/snagpak.desktop" "$ICON_SVG" \
+        "$ICON_PNG_DIR/snagpak.png" "$META_DIR/$APP_ID.metainfo.xml"
   refresh_caches
-  echo "SnapTray launcher, desktop entry and icons removed."
-  echo "Your captures in $HOME/Pictures/SnapTray were kept."
+  echo "SnagPak launcher, desktop entry and icons removed."
+  echo "Your captures in $HOME/Pictures/SnagPak were kept."
   if [[ -d "$VENV" ]]; then
     echo "The virtualenv $VENV was kept; delete it with:  rm -rf \"$VENV\""
   fi
   if command -v gsettings >/dev/null 2>&1 && \
-     gsettings get org.gnome.settings-daemon.plugins.media-keys custom-keybindings 2>/dev/null | grep -q snaptray; then
-    echo "Note: the GNOME Print Screen custom shortcut for SnapTray is still registered."
+     gsettings get org.gnome.settings-daemon.plugins.media-keys custom-keybindings 2>/dev/null | grep -q snagpak; then
+    echo "Note: the GNOME Print Screen custom shortcut for SnagPak is still registered."
     echo "Remove it in Settings > Keyboard > Custom Shortcuts if you no longer need it."
   fi
   exit 0
@@ -84,7 +84,7 @@ fail_deps() {
   echo "Install the dependencies for your distribution:" >&2
   echo "  $(distro_hint)" >&2
   if [[ "$USE_VENV" != "1" ]]; then
-    echo "Or let SnapTray install PyQt6 + Pillow into a private virtualenv:" >&2
+    echo "Or let SnagPak install PyQt6 + Pillow into a private virtualenv:" >&2
     echo "  ./install.sh --venv" >&2
   fi
   exit 1
@@ -117,40 +117,40 @@ fi
 "$PY" -c "import PyQt6.QtWidgets, PIL" 2>/dev/null \
   || fail_deps "PyQt6 and/or Pillow were not found for $PY."
 if ! "$PY" -c "import PyQt6.QtDBus" 2>/dev/null; then
-  echo "Note: PyQt6.QtDBus is not installed; SnapTray will use gnome-screenshot, grim, spectacle"
+  echo "Note: PyQt6.QtDBus is not installed; SnagPak will use gnome-screenshot, grim, spectacle"
   echo "      or Qt instead of the XDG Desktop Portal for captures."
 fi
 
 # ---------------------------------------------------------------- files
-mkdir -p "$BIN_DIR" "$APPS_DIR" "$(dirname "$ICON_SVG")" "$ICON_PNG_DIR" "$META_DIR" "$HOME/Pictures/SnapTray"
+mkdir -p "$BIN_DIR" "$APPS_DIR" "$(dirname "$ICON_SVG")" "$ICON_PNG_DIR" "$META_DIR" "$HOME/Pictures/SnagPak"
 
-cat > "$BIN_DIR/snaptray" <<EOF
+cat > "$BIN_DIR/snagpak" <<EOF
 #!/usr/bin/env bash
 export PYTHONPATH="$HERE\${PYTHONPATH:+:\$PYTHONPATH}"
-exec "$PY" -m snaptray "\$@"
+exec "$PY" -m snagpak "\$@"
 EOF
-chmod +x "$BIN_DIR/snaptray"
+chmod +x "$BIN_DIR/snagpak"
 
-cp "$HERE/assets/snaptray.svg" "$ICON_SVG"
-cp "$HERE/assets/snaptray-256.png" "$ICON_PNG_DIR/snaptray.png"
-# install.sh installs snaptray.desktop, so point <launchable> at that desktop file.
-sed -e 's|<launchable type="desktop-id">io.github.jpalmercht_create.SnapTray.desktop</launchable>|<launchable type="desktop-id">snaptray.desktop</launchable>|' \
+cp "$HERE/assets/snagpak.svg" "$ICON_SVG"
+cp "$HERE/assets/snagpak-256.png" "$ICON_PNG_DIR/snagpak.png"
+# install.sh installs snagpak.desktop, so point <launchable> at that desktop file.
+sed -e 's|<launchable type="desktop-id">io.github.jpalmercht_create.SnagPak.desktop</launchable>|<launchable type="desktop-id">snagpak.desktop</launchable>|' \
     "$HERE/packaging/$APP_ID.metainfo.xml" > "$META_DIR/$APP_ID.metainfo.xml"
 
 # Use absolute paths so the launcher works even when ~/.local/bin is not on PATH.
-sed -e "s|^Exec=snaptray|Exec=$BIN_DIR/snaptray|" "$HERE/packaging/snaptray.desktop" \
-  > "$APPS_DIR/snaptray.desktop"
+sed -e "s|^Exec=snagpak|Exec=$BIN_DIR/snagpak|" "$HERE/packaging/snagpak.desktop" \
+  > "$APPS_DIR/snagpak.desktop"
 refresh_caches
 
 if [[ "$BIND_PRINT" == "1" ]]; then
-  PYTHONPATH="$HERE" "$PY" -c "from snaptray.config import configure_gnome_print_screen; ok, msg = configure_gnome_print_screen(command='$BIN_DIR/snaptray --capture region'); print(msg)"
+  PYTHONPATH="$HERE" "$PY" -c "from snagpak.config import configure_gnome_print_screen; ok, msg = configure_gnome_print_screen(command='$BIN_DIR/snagpak --capture region'); print(msg)"
 else
-  echo "Tip: to make Print Screen launch SnapTray globally on GNOME Wayland, run:"
-  echo "  ./install.sh --bind-print   (or click 'Bind in GNOME (Wayland)' in SnapTray Settings)"
+  echo "Tip: to make Print Screen launch SnagPak globally on GNOME Wayland, run:"
+  echo "  ./install.sh --bind-print   (or click 'Bind in GNOME (Wayland)' in SnagPak Settings)"
 fi
 
-echo "Installed SnapTray $("$PY" -c 'import sys; sys.path.insert(0, "'"$HERE"'"); import snaptray; print(snaptray.__version__)')."
-echo "Launch 'SnapTray' from the app grid, or run: $BIN_DIR/snaptray"
+echo "Installed SnagPak $("$PY" -c 'import sys; sys.path.insert(0, "'"$HERE"'"); import snagpak; print(snagpak.__version__)')."
+echo "Launch 'SnagPak' from the app grid, or run: $BIN_DIR/snagpak"
 case ":$PATH:" in
   *":$BIN_DIR:"*) ;;
   *) echo "($BIN_DIR is not on your PATH; add it or use the full path above.)" ;;

@@ -6,13 +6,13 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import pytest
-from snaptray.qt import QColor, QImage, QPainter
-from snaptray.qt import QApplication
+from snagpak.qt import QColor, QImage, QPainter
+from snagpak.qt import QApplication
 
 
 _APP = QApplication.instance() or QApplication([])   # lives for the whole session
 
-from snaptray.qt import IS_PYQT5, QEvent, QMouseEvent, QPoint, QPointF, QTest, Qt
+from snagpak.qt import IS_PYQT5, QEvent, QMouseEvent, QPoint, QPointF, QTest, Qt
 
 if IS_PYQT5 and QTest is not None:
     _orig_qtest_press = QTest.mousePress
@@ -56,13 +56,13 @@ def qapp():
 
 @pytest.fixture
 def data_dir(tmp_path, monkeypatch):
-    monkeypatch.setenv("SNAPTRAY_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("SNAGPAK_DATA_DIR", str(tmp_path / "data"))
     return tmp_path / "data"
 
 
 @pytest.fixture
 def library(qapp, data_dir):
-    from snaptray.library import Library
+    from snagpak.library import Library
     lib = Library()
     yield lib
     lib.close()
@@ -80,7 +80,7 @@ def make_image(w=200, h=120, color="#3366cc"):
 
 @pytest.fixture
 def scene(qapp):
-    from snaptray.canvas import CanvasScene
+    from snagpak.canvas import CanvasScene
     return CanvasScene(make_image())
 
 

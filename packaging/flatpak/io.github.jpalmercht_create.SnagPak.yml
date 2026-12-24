@@ -1,4 +1,4 @@
-# Flatpak manifest for SnapTray (Flathub app ID io.github.jpalmercht_create.SnapTray).
+# Flatpak manifest for SnagPak (Flathub app ID io.github.jpalmercht_create.SnagPak).
 #
 # Runtime: org.freedesktop.Platform 25.08 (Python 3.13). PyQt6, PyQt6-Qt6, PyQt6-sip
 # and Pillow are installed from pinned PyPI manylinux wheels, so nothing is compiled.
@@ -6,21 +6,21 @@
 # Build locally (from the repository root):
 #   flatpak install flathub org.freedesktop.Platform//25.08 org.freedesktop.Sdk//25.08
 #   flatpak-builder --user --force-clean --disable-rofiles-fuse build-dir \
-#       packaging/flatpak/io.github.jpalmercht_create.SnapTray.yml
-#   flatpak-builder --run build-dir packaging/flatpak/io.github.jpalmercht_create.SnapTray.yml snaptray --version
+#       packaging/flatpak/io.github.jpalmercht_create.SnagPak.yml
+#   flatpak-builder --run build-dir packaging/flatpak/io.github.jpalmercht_create.SnagPak.yml snagpak --version
 #
 # Flathub builds from its own copy of this manifest, so the source below must be a
 # git tag/commit (not a local directory) when submitting. Replace the "dir" source
 # with, for example:
 #   - type: git
-#     url: https://github.com/jpalmercht-create/snaptray.git
+#     url: https://github.com/jpalmercht-create/snagpak.git
 #     tag: vX.Y.Z
 #     commit: <full commit hash of that tag>
-app-id: io.github.jpalmercht_create.SnapTray
+app-id: io.github.jpalmercht_create.SnagPak
 runtime: org.freedesktop.Platform
 runtime-version: '25.08'
 sdk: org.freedesktop.Sdk
-command: snaptray
+command: snagpak
 finish-args:
   # Display
   - --share=ipc
@@ -30,8 +30,8 @@ finish-args:
   # Screen capture goes through the XDG Desktop Portal (org.freedesktop.portal.Screenshot).
   # Sandboxed apps can always talk to the desktop portal, so no --talk-name is needed
   # (the Flathub linter flags an unnecessary --talk-name=org.freedesktop.portal.Desktop).
-  # Capture library lives in ~/Pictures/SnapTray
-  - --filesystem=xdg-pictures/SnapTray:create
+  # Capture library lives in ~/Pictures/SnagPak
+  - --filesystem=xdg-pictures/SnagPak:create
 cleanup:
   - /include
   - /lib/pkgconfig
@@ -106,18 +106,18 @@ modules:
         sha256: f0b24d6b32a085c15cebebff5081eb2f0e40c152f86109bb55bd55f803a2c9ba
         only-arches: [aarch64]
 
-  - name: snaptray
+  - name: snagpak
     buildsystem: simple
     build-commands:
-      - install -d ${FLATPAK_DEST}/lib/snaptray ${FLATPAK_DEST}/bin
-      - cp -r snaptray ${FLATPAK_DEST}/lib/snaptray/
-      - install -Dm755 packaging/flatpak/snaptray.sh ${FLATPAK_DEST}/bin/snaptray
-      - install -Dm644 packaging/snaptray.desktop ${FLATPAK_DEST}/share/applications/${FLATPAK_ID}.desktop
+      - install -d ${FLATPAK_DEST}/lib/snagpak ${FLATPAK_DEST}/bin
+      - cp -r snagpak ${FLATPAK_DEST}/lib/snagpak/
+      - install -Dm755 packaging/flatpak/snagpak.sh ${FLATPAK_DEST}/bin/snagpak
+      - install -Dm644 packaging/snagpak.desktop ${FLATPAK_DEST}/share/applications/${FLATPAK_ID}.desktop
       - desktop-file-edit --set-icon=${FLATPAK_ID} ${FLATPAK_DEST}/share/applications/${FLATPAK_ID}.desktop
-      - install -Dm644 assets/snaptray.svg ${FLATPAK_DEST}/share/icons/hicolor/scalable/apps/${FLATPAK_ID}.svg
-      - install -Dm644 assets/snaptray-256.png ${FLATPAK_DEST}/share/icons/hicolor/256x256/apps/${FLATPAK_ID}.png
-      - install -Dm644 assets/snaptray-128.png ${FLATPAK_DEST}/share/icons/hicolor/128x128/apps/${FLATPAK_ID}.png
-      - install -Dm644 packaging/io.github.jpalmercht_create.SnapTray.metainfo.xml ${FLATPAK_DEST}/share/metainfo/${FLATPAK_ID}.metainfo.xml
+      - install -Dm644 assets/snagpak.svg ${FLATPAK_DEST}/share/icons/hicolor/scalable/apps/${FLATPAK_ID}.svg
+      - install -Dm644 assets/snagpak-256.png ${FLATPAK_DEST}/share/icons/hicolor/256x256/apps/${FLATPAK_ID}.png
+      - install -Dm644 assets/snagpak-128.png ${FLATPAK_DEST}/share/icons/hicolor/128x128/apps/${FLATPAK_ID}.png
+      - install -Dm644 packaging/io.github.jpalmercht_create.SnagPak.metainfo.xml ${FLATPAK_DEST}/share/metainfo/${FLATPAK_ID}.metainfo.xml
       - install -Dm644 LICENSE ${FLATPAK_DEST}/share/licenses/${FLATPAK_ID}/LICENSE
     sources:
       - type: dir

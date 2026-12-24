@@ -1,4 +1,4 @@
-from snaptray import editor as ed_mod_qt_exec
+from snagpak import editor as ed_mod_qt_exec
 """v3.4.8: Unsharp Mask sharpening and the Effects > Sharpen... slider dialog."""
 import os
 
@@ -7,8 +7,8 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import pytest
 from PIL import Image, ImageEnhance, ImageFilter
 
-from snaptray import effects
-from snaptray.qt import QImage, QColor, Qt
+from snagpak import effects
+from snagpak.qt import QImage, QColor, Qt
 
 
 def _soft_image(w=96, h=64, alpha=True):
@@ -76,9 +76,9 @@ def test_sharpen_backward_compatible_factor(qapp):
 
 
 def test_sharpen_dialog_controls_and_apply(qapp, library, monkeypatch):
-    from snaptray import editor as ed
-    from snaptray.editor import SharpenDialog
-    from snaptray.qt import QDialog
+    from snagpak import editor as ed
+    from snagpak.editor import SharpenDialog
+    from snagpak.qt import QDialog
 
     d = SharpenDialog()
     assert (d.strength_slider.minimum(), d.strength_slider.maximum()) == (25, 400)
@@ -125,6 +125,6 @@ def test_sharpen_dialog_controls_and_apply(qapp, library, monkeypatch):
 
 
 def _make_editor(library):
-    from snaptray.config import Settings
-    from snaptray.editor import EditorWidget
+    from snagpak.config import Settings
+    from snagpak.editor import EditorWidget
     return EditorWidget(library, Settings())
