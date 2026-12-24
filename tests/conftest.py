@@ -66,3 +66,29 @@ def pytest_unconfigure(config):
     _sys.stdout.flush()
     _sys.stderr.flush()
     os._exit(_SESSION_EXIT_STATUS["code"])
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_runtest_teardown(item, nextitem):
+    # Session-scoped fixture teardown after the LAST test (several test modules define
+    # their own session "qapp") can segfault under the offscreen Qt platform on Python
+    # 3.12, before pytest_unconfigure below is reached. Once the last test has finished,
+    # print the summary and exit with pytest's real status instead.
+    if nextitem is None:
+        try:
+            capman = item.config.pluginmanager.get_plugin("capturemanager")
+            if capman is not None:
+                capman.suspend_global_capture(in_=True)
+        except Exception:
+            pass
+        try:
+            tr = item.config.pluginmanager.get_plugin("terminalreporter")
+            if tr is not None:
+                tr._tw.write("\n")
+                tr.summary_stats()
+                tr._tw.flush()
+        except Exception:
+            pass
+        _sys.stdout.flush()
+        _sys.stderr.flush()
+        os._exit(1 if item.session.testsfailed else 0)
