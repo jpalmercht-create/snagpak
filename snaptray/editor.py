@@ -3,13 +3,13 @@ from __future__ import annotations
 
 import os
 
-from PyQt6.QtCore import QEvent, QSize, Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QEvent, QPoint, QRect, QSize, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QAction, QActionGroup, QColor, QIcon, QImage, QKeySequence, QPixmap
 from PyQt6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QColorDialog, QComboBox, QSlider,
                              QDialog, QDialogButtonBox, QDoubleSpinBox, QFileDialog, QFontComboBox,
                              QFormLayout, QFrame, QGridLayout, QGroupBox, QHBoxLayout, QInputDialog,
-                             QLabel, QLineEdit, QListView, QListWidget, QListWidgetItem, QMenu, QPushButton,
-                             QRadioButton, QSpinBox, QStackedWidget, QToolBar, QToolButton,
+                             QLabel, QLineEdit, QListView, QListWidget, QListWidgetItem, QMenu, QPushButton, QScrollArea,
+                             QRadioButton, QSizePolicy, QSpinBox, QStackedWidget, QToolBar, QToolButton,
                              QVBoxLayout, QWidget)
 
 from . import effects
@@ -17,7 +17,7 @@ from .canvas import CanvasScene, CanvasView, copy_image_to_clipboard
 from .hover_box import (BLUR_LABELS, CALLOUT_STYLE_LABELS, CAP_LABELS, STEP_SHAPE_LABELS,
                         TEXTURE_LABELS, ColorSwatchButton)
 from .icons import icon
-from .items import BlurItem, ImageItem, TextItem, color_to_str
+from .items import BlurItem, ImageItem, TextItem, color_to_str, STEP_STYLE_LABELS, format_step_label
 from . import stamps
 from .insert_dialog import StampLibraryDialog
 
@@ -158,33 +158,140 @@ class CanvasSizeDialog(QDialog):
         return scene.resize_canvas(self.width_spin.value(), self.height_spin.value(), self.anchor(), self.fill)
 
 
-class CaptureTray(QListWidget):
-    """Bottom strip of recent capture thumbnails."""
+TRAY_COLUMNS = 12
+TRAY_LIMIT = 24          # 2 rows x 12 columns
+TRAY_CELL_H = 104        # one thumbnail cell (icon + title), same as the old grid size
+TRAY_PEEK = 30           # how much of the older (second) row peeks into view
+TRAY_CARD_MAX_W = 168    # widest a thumbnail card gets (large screens); never wider than fits 12 across
+TRAY_CARD_MIN_W = 24     # floor only for degenerate widths
+
+
+class TrayThumb:
+    """Lightweight stand-in for a QListWidgetItem: one thumbnail cell in the tray grid."""
+
+    def __init__(self, tray: "CaptureTray", cid: int, title: str):
+        self.tray, self.cid, self.title = tray, cid, title
+        self.widget = QFrame(tray.container)
+        self.widget.setObjectName("TrayThumb")
+        self.widget.setProperty("cid", cid)
+        self.widget.setProperty("active", False)
+        self.widget.setCursor(Qt.CursorShape.PointingHandCursor)
+        # The card must never impose a minimum width: the 240px stored thumbnail and the
+        # full title would otherwise make each column ~150-170px wide, so 12 columns
+        # overflow the tray and the right-hand columns get clipped (no horizontal scroll).
+        self.widget.setMinimumWidth(0)
+        self.widget.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
+        lay = QVBoxLayout(self.widget)
+        lay.setContentsMargins(4, 4, 4, 2)
+        lay.setSpacing(2)
+        self.icon_label = QLabel(self.widget)
+        self.icon_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.text_label = QLabel(title, self.widget)
+        self.text_label.setAlignment(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop)
+        for lab in (self.icon_label, self.text_label):
+            lab.setMinimumWidth(0)
+            lab.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        lay.addWidget(self.icon_label, 1)
+        lay.addWidget(self.text_label, 0)
+        for w in (self.widget, self.icon_label, self.text_label):
+            w.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.widget.setStyleSheet(
+            "QFrame#TrayThumb { background: transparent; border: 1px solid transparent; border-radius: 4px; }"
+            "QFrame#TrayThumb[active=\"true\"] { background: #1a73e8; border: 1px solid #8ab4f8; }"
+            "QFrame#TrayThumb QLabel { color: #e8eaed; background: transparent; border: 0; }"
+        )
+        self.pixmap = QPixmap()
+
+    def data(self, role):
+        if role == Qt.ItemDataRole.UserRole:
+            return self.cid
+        if role == Qt.ItemDataRole.DisplayRole:
+            return self.title
+        return None
+
+    def setToolTip(self, tip: str):
+        self.widget.setToolTip(tip)
+        for w in (self.icon_label, self.text_label):
+            w.setToolTip(tip)
+
+    def toolTip(self) -> str:
+        return self.widget.toolTip()
+
+    def isSelected(self) -> bool:
+        return bool(self.widget.property("active"))
+
+    def setSelected(self, on: bool):
+        self.widget.setProperty("active", bool(on))
+        self.widget.style().unpolish(self.widget)
+        self.widget.style().polish(self.widget)
+        self.widget.update()
+
+    def set_pixmap(self, pm: QPixmap):
+        self.pixmap = pm
+        self.rescale()
+
+    def rescale(self):
+        if self.pixmap.isNull():
+            return
+        w = max(16, self.widget.width() - 10)
+        h = max(12, self.widget.height() - 26)
+        self.icon_label.setPixmap(self.pixmap.scaled(QSize(w, h), Qt.AspectRatioMode.KeepAspectRatio,
+                                                     Qt.TransformationMode.SmoothTransformation))
+        self.elide_title()
+
+    def elide_title(self):
+        """Show the title on one line, shortened with an ellipsis when the card is narrow."""
+        avail = max(8, self.widget.width() - 8)
+        fm = self.text_label.fontMetrics()
+        self.text_label.setText(fm.elidedText(self.title, Qt.TextElideMode.ElideRight, avail))
+
+
+class CaptureTray(QScrollArea):
+    """Bottom Quick Access strip: the 24 most recent captures in 2 stacked rows of 12.
+
+    Horizontal scrolling is disabled; the second (older) row is reached with a slight
+    vertical scroll. Older captures stay available in the Library sidebar / folders.
+    Keeps the QListWidget-style helpers (count/item/visualItemRect) used elsewhere.
+    """
 
     capture_activated = pyqtSignal(int)
     action_requested = pyqtSignal(str, int)
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setViewMode(QListView.ViewMode.IconMode)
-        self.setFlow(QListView.Flow.LeftToRight)
-        self.setWrapping(False)
-        self.setIconSize(QSize(120, 72))
-        self.setGridSize(QSize(140, 104))
-        self.setFixedHeight(122)
-        self.setMovement(QListView.Movement.Static)
-        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.setUniformItemSizes(True)
-        self.setTextElideMode(Qt.TextElideMode.ElideRight)
         self.setObjectName("CaptureTray")
+        self.setWidgetResizable(True)
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.setFixedHeight(TRAY_CELL_H + TRAY_PEEK + 2)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setStyleSheet(
+            "QScrollArea#CaptureTray { background: #2b2f33; border: 0; border-top: 1px solid #444; }"
+            "QScrollArea#CaptureTray > QWidget > QWidget { background: #2b2f33; }"
+        )
+        self.container = QWidget()
+        self.container.setObjectName("CaptureTrayContents")
+        self.container.setMinimumWidth(0)
+        self.container.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
+        self.container.setStyleSheet("QWidget#CaptureTrayContents { background: #2b2f33; }")
+        self.grid = QGridLayout(self.container)
+        self.grid.setContentsMargins(4, 4, 4, 4)
+        self.grid.setSpacing(4)
+        for c in range(TRAY_COLUMNS):
+            self.grid.setColumnStretch(c, 0)
+        self.grid.setColumnStretch(TRAY_COLUMNS, 1)   # spare space (wide screens) stays on the right
+        self._card_w = 0
+        self.setWidget(self.container)
+        self._items: list[TrayThumb] = []
+        self._current: TrayThumb | None = None
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.customContextMenuRequested.connect(self._menu)
-        self.itemClicked.connect(lambda it: self.capture_activated.emit(it.data(Qt.ItemDataRole.UserRole)))
 
         # Hover "x" delete button (top-right of the hovered thumbnail)
         self.setMouseTracking(True)
         self.viewport().setMouseTracking(True)
+        self.container.setMouseTracking(True)
         self._hover_delete_cid: int | None = None
         self.delete_button = QToolButton(self.viewport())
         self.delete_button.setObjectName("TrayDeleteButton")
@@ -202,8 +309,53 @@ class CaptureTray(QListWidget):
         self.delete_button.clicked.connect(self._on_hover_delete_clicked)
         self.delete_button.hide()
         self.viewport().installEventFilter(self)
+        self.container.installEventFilter(self)
         self.horizontalScrollBar().valueChanged.connect(lambda _v: self._hide_hover_delete())
         self.verticalScrollBar().valueChanged.connect(lambda _v: self._hide_hover_delete())
+
+    # ---------------------------------------------------------- list-style helpers
+    def count(self) -> int:
+        return len(self._items)
+
+    def item(self, i: int):
+        return self._items[i] if 0 <= i < len(self._items) else None
+
+    def items(self) -> list:
+        return list(self._items)
+
+    def currentItem(self):
+        return self._current
+
+    def setCurrentItem(self, it):
+        self._current = it
+
+    def selectedItems(self) -> list:
+        return [i for i in self._items if i.isSelected()]
+
+    def clearSelection(self):
+        for i in self._items:
+            i.setSelected(False)
+
+    def visualItemRect(self, it) -> QRect:
+        if it is None:
+            return QRect()
+        w = it.widget
+        top_left = w.mapTo(self.viewport(), QPoint(0, 0))
+        return QRect(top_left, w.size())
+
+    def itemAt(self, pos: QPoint):
+        """Item under a viewport position (like QListWidget.itemAt)."""
+        for it in self._items:
+            if self.visualItemRect(it).contains(pos):
+                return it
+        return None
+
+    def grid_position(self, it) -> tuple[int, int]:
+        idx = self.grid.indexOf(it.widget)
+        if idx < 0:
+            return (-1, -1)
+        row, col, _rs, _cs = self.grid.getItemPosition(idx)
+        return (row, col)
 
     # ---------------------------------------------------------- hover delete button
     def _hide_hover_delete(self):
@@ -234,37 +386,139 @@ class CaptureTray(QListWidget):
         cid = self._hover_delete_cid
         self._hide_hover_delete()
         if cid is not None:
-            # Same flow as right-click > Delete (asks for confirmation).
+            # Same instant delete as right-click > Delete (no confirmation popup).
             self.action_requested.emit("delete", int(cid))
 
+    def _viewport_pos(self, obj, ev) -> QPoint:
+        pos = ev.position().toPoint()
+        if obj is self.container:
+            pos = self.container.mapTo(self.viewport(), pos)
+        return pos
+
     def eventFilter(self, obj, ev):
-        if obj is self.viewport():
+        if hasattr(self, "container") and obj in (self.viewport(), self.container):
             t = ev.type()
             if t == QEvent.Type.MouseMove:
-                self._update_hover_delete(ev.position().toPoint())
+                self._update_hover_delete(self._viewport_pos(obj, ev))
             elif t in (QEvent.Type.Leave, QEvent.Type.Hide):
-                self._hide_hover_delete()
+                if obj is self.viewport():
+                    self._hide_hover_delete()
             elif t in (QEvent.Type.Wheel, QEvent.Type.Resize):
                 self._hide_hover_delete()
+            elif t == QEvent.Type.MouseButtonRelease and ev.button() == Qt.MouseButton.LeftButton:
+                it = self.itemAt(self._viewport_pos(obj, ev))
+                if it is not None:
+                    self.setFocus(Qt.FocusReason.MouseFocusReason)
+                    self._set_current(it)
+                    self.capture_activated.emit(int(it.cid))
+                    return True
+            elif t == QEvent.Type.ContextMenu and obj is self.container:
+                self._menu(self.container.mapTo(self.viewport(), ev.pos()))
+                return True
         return super().eventFilter(obj, ev)
 
     def leaveEvent(self, e):
         self._hide_hover_delete()
         super().leaveEvent(e)
 
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self._rescale_all()
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        self._rescale_all()
+
+    def column_width(self) -> int:
+        """Width for one thumbnail card so that all 12 columns fit in the visible viewport."""
+        vw = self.viewport().width()
+        m = self.grid.contentsMargins()
+        spacing = max(0, self.grid.horizontalSpacing())
+        avail = vw - m.left() - m.right() - (TRAY_COLUMNS - 1) * spacing
+        sb = self.verticalScrollBar()
+        if len(self._items) > TRAY_COLUMNS and not sb.isVisible():
+            # Reserve the vertical scrollbar before it appears so it never squeezes column 12.
+            avail -= sb.sizeHint().width()
+        w = avail // TRAY_COLUMNS
+        return max(TRAY_CARD_MIN_W, min(TRAY_CARD_MAX_W, w))
+
+    def _rescale_all(self):
+        if not hasattr(self, "_items"):
+            return
+        cw = self.column_width()
+        self._card_w = cw
+        for it in self._items:
+            it.widget.setFixedSize(cw, TRAY_CELL_H)
+        if getattr(self, "container", None) is None or self.container.layout() is None:
+            return
+        self.container.layout().activate()
+        for it in self._items:
+            it.rescale()
+
+    # ---------------------------------------------------------- keyboard
+    def _set_current(self, it):
+        for i in self._items:
+            i.setSelected(i is it)
+        self._current = it
+
+    def keyPressEvent(self, e):
+        key = e.key()
+        if not self._items:
+            return super().keyPressEvent(e)
+        idx = self._items.index(self._current) if self._current in self._items else -1
+        new = None
+        if key in (Qt.Key.Key_Right,):
+            new = min(len(self._items) - 1, idx + 1)
+        elif key == Qt.Key.Key_Left:
+            new = max(0, idx - 1)
+        elif key == Qt.Key.Key_Down:
+            new = min(len(self._items) - 1, (idx if idx >= 0 else -TRAY_COLUMNS) + TRAY_COLUMNS)
+        elif key == Qt.Key.Key_Up:
+            new = max(0, (idx if idx >= 0 else 0) - TRAY_COLUMNS)
+        elif key in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
+            if self._current is not None:
+                self.capture_activated.emit(int(self._current.cid))
+            return
+        elif key == Qt.Key.Key_Delete:
+            if self._current is not None:
+                self.action_requested.emit("delete", int(self._current.cid))
+            return
+        if new is None:
+            return super().keyPressEvent(e)
+        it = self._items[new]
+        self._set_current(it)
+        self.ensureWidgetVisible(it.widget)
+        self.capture_activated.emit(int(it.cid))
+
+    # ---------------------------------------------------------- content
+    def clear(self):
+        self._hide_hover_delete()
+        for it in self._items:
+            self.grid.removeWidget(it.widget)
+            it.widget.hide()
+            it.widget.setParent(None)
+            it.widget.deleteLater()
+        self._items = []
+        self._current = None
+
     def populate(self, rows: list[dict], thumbs: dict, active: int | None):
         self._hide_hover_delete()
-        self.blockSignals(True)
         self.clear()
-        for r in rows:
-            it = QListWidgetItem(QIcon(QPixmap.fromImage(thumbs[r["id"]])), r["title"])
-            it.setData(Qt.ItemDataRole.UserRole, r["id"])
+        rows = list(rows)[:TRAY_LIMIT]   # only the 24 most recent captures
+        for n, r in enumerate(rows):
+            it = TrayThumb(self, int(r["id"]), r["title"])
             it.setToolTip(f"{r['title']}\n{r['created_at']}\nTags: {', '.join(r['tags']) or '-'}")
-            self.addItem(it)
+            pm = QPixmap.fromImage(thumbs[r["id"]]) if thumbs.get(r["id"]) is not None else QPixmap()
+            row, col = divmod(n, TRAY_COLUMNS)
+            self.grid.addWidget(it.widget, row, col)
+            it.widget.setFixedSize(self.column_width(), TRAY_CELL_H)
+            it.widget.show()
+            it.set_pixmap(pm)
+            self._items.append(it)
             if r["id"] == active:
                 it.setSelected(True)
-                self.setCurrentItem(it)
-        self.blockSignals(False)
+                self._current = it
+        self._rescale_all()
 
     def _menu(self, pos):
         it = self.itemAt(pos)
@@ -275,7 +529,7 @@ class CaptureTray(QListWidget):
         for key, label in (("rename", "Rename..."), ("tag", "Add Tag..."), ("folder", "Move to Folder..."),
                            ("copy", "Copy to Clipboard"), ("export", "Export..."), ("delete", "Delete")):
             m.addAction(label, lambda k=key: self.action_requested.emit(k, cid))
-        m.exec(self.mapToGlobal(pos))
+        m.exec(self.viewport().mapToGlobal(pos))
 
 
 def _toggle_btn(text: str, checked: bool = False) -> QPushButton:
@@ -295,6 +549,8 @@ class EditorWidget(QWidget):
 
     document_saved = pyqtSignal(int)
     status = pyqtSignal(str)
+    blank_canvas_requested = pyqtSignal(QImage)   # New Blank Canvas -> MainWindow.add_blank_canvas
+    blank_canvas_created = pyqtSignal(int)
 
     def __init__(self, library, settings, parent=None):
         super().__init__(parent)
@@ -360,8 +616,10 @@ class EditorWidget(QWidget):
                 self.ribbon.addSeparator()
         self.tool_actions["select"].setChecked(True)
         self.act_canvas = QAction(icon("canvas"), "Canvas", self)
-        self.act_canvas.setToolTip("Canvas Size... (or drag the white handles on the canvas border)")
-        self.act_canvas.triggered.connect(self.canvas_size_dialog)
+        self.act_canvas.setCheckable(True)
+        self.act_canvas.setToolTip("Canvas: edit the current canvas, or create a New Blank Canvas "
+                                   "(drag the white handles on the canvas border to resize)")
+        self.act_canvas.triggered.connect(self.show_canvas_bar)
         self.ribbon.addAction(self.act_canvas)
 
         eff = QToolButton()
@@ -784,6 +1042,20 @@ class EditorWidget(QWidget):
         self.text_shadow_cb.toggled.connect(lambda v: self._set_opt(
             {"text_shadow": bool(v)}, ("text",), {"shadow": bool(v)}))
         l.addWidget(self.text_shadow_cb)
+        # v3.4.4: Curved text + character size Taper
+        self.text_curved_btn = _toggle_btn("Curved", getattr(s, "text_curved", False))
+        self.text_curved_btn.setToolTip("Curve the text along a bendable curve (drag the orange handles)")
+        self.text_curved_btn.toggled.connect(self._text_curved_toggled)
+        l.addWidget(self.text_curved_btn)
+        l.addWidget(QLabel("Taper"))
+        self.text_taper_spin = QSpinBox()
+        self.text_taper_spin.setRange(-100, 100)
+        self.text_taper_spin.setSingleStep(10)
+        self.text_taper_spin.setSuffix("%")
+        self.text_taper_spin.setValue(int(getattr(s, "text_taper", 0)))
+        self.text_taper_spin.setToolTip("Character size taper: + shrinks large -> small, - grows small -> large, 0 = uniform")
+        self.text_taper_spin.valueChanged.connect(lambda v: self._text_taper_changed(int(v)))
+        l.addWidget(self.text_taper_spin)
         self._add_page("text", w, l)
 
         # ---- Highlight
@@ -825,6 +1097,11 @@ class EditorWidget(QWidget):
 
         # ---- Step
         w, l = self._page("Step")
+        l.addWidget(QLabel("Numbering"))
+        self.step_style_combo = self._combo(
+            STEP_STYLE_LABELS, getattr(s, "step_number_style", "numbers"), self._step_style_changed,
+            "Numbering style for new Steps: 1, 2, 3 / A, B, C / a, b, c / I, II, III / i, ii, iii")
+        l.addWidget(self.step_style_combo)
         l.addWidget(QLabel("Shape"))
         self.step_shape_combo = self._combo(STEP_SHAPE_LABELS, s.step_shape, lambda v: self._set_opt(
             {"step_shape": v}, ("step",), {"step_shape": v}))
@@ -971,7 +1248,311 @@ class EditorWidget(QWidget):
         l.addWidget(QLabel("<i>Click 1st cut line, move, click 2nd cut line to remove & stitch</i>"))
         self._add_page("cutout", w, l)
 
+        self._build_canvas_page()
         self.context_stack.setCurrentWidget(self._ctx_pages["select"])
+
+    # ---------------------------------------------------------------- Canvas bar: Edit Canvas | New Blank Canvas
+    BLANK_MIN, BLANK_MAX = 16, 10000
+    BLANK_PRESETS = ((1280, 720), (1920, 1080), (1080, 1080), (800, 600))
+
+    def _build_canvas_page(self):
+        w = QWidget()
+        outer = QHBoxLayout(w); outer.setContentsMargins(0, 0, 0, 0); outer.setSpacing(6)
+
+        # left end: segmented mode toggle (Edit Canvas is the default)
+        self.canvas_mode_edit_btn = _toggle_btn("Edit Canvas", True)
+        self.canvas_mode_new_btn = _toggle_btn("New Blank Canvas", False)
+        self.canvas_mode_grp = QButtonGroup(self); self.canvas_mode_grp.setExclusive(True)
+        self.canvas_mode_edit_btn.setToolTip("Resize, pad or trim the current canvas")
+        self.canvas_mode_new_btn.setToolTip("Create a new blank canvas (saved like a screenshot)")
+        for b in (self.canvas_mode_edit_btn, self.canvas_mode_new_btn):
+            self.canvas_mode_grp.addButton(b); outer.addWidget(b)
+        self.canvas_mode_edit_btn.clicked.connect(lambda: self.set_canvas_mode("edit"))
+        self.canvas_mode_new_btn.clicked.connect(lambda: self.set_canvas_mode("new"))
+        sep = QFrame(); sep.setFrameShape(QFrame.Shape.VLine); sep.setFrameShadow(QFrame.Shadow.Sunken)
+        outer.addWidget(sep)
+
+        self.canvas_mode_stack = QStackedWidget()
+        outer.addWidget(self.canvas_mode_stack, 1)
+
+        # ---- Edit Canvas: the same options as the Canvas Size dialog, inline
+        ew = QWidget(); el = QHBoxLayout(ew); el.setContentsMargins(0, 0, 0, 0); el.setSpacing(4)
+        el.addWidget(QLabel("<b>Canvas Size:</b>"))
+        el.addWidget(QLabel("W"))
+        self.canvas_edit_w = QSpinBox(); self.canvas_edit_w.setRange(1, 20000)
+        self.canvas_edit_w.setToolTip("Canvas width (pixels)")
+        el.addWidget(self.canvas_edit_w)
+        el.addWidget(QLabel("H"))
+        self.canvas_edit_h = QSpinBox(); self.canvas_edit_h.setRange(1, 20000)
+        self.canvas_edit_h.setToolTip("Canvas height (pixels)")
+        el.addWidget(self.canvas_edit_h)
+        el.addSpacing(6)
+        el.addWidget(QLabel("Pad"))
+        self.canvas_edit_pads = {}
+        for side in ("left", "top", "right", "bottom"):
+            sp = QSpinBox(); sp.setRange(-10000, 10000); sp.setFixedWidth(58)
+            sp.setToolTip(f"{side.title()} padding (negative trims)")
+            sp.setPrefix({"left": "L ", "top": "T ", "right": "R ", "bottom": "B "}[side])
+            sp.valueChanged.connect(self._canvas_edit_pad_changed)
+            self.canvas_edit_pads[side] = sp
+            el.addWidget(sp)
+        el.addSpacing(6)
+        el.addWidget(QLabel("Anchor"))
+        anchor = QWidget(); ag = QGridLayout(anchor)
+        ag.setContentsMargins(0, 0, 0, 0); ag.setHorizontalSpacing(2); ag.setVerticalSpacing(0)
+        self.canvas_edit_anchor = QButtonGroup(self)
+        for r in range(3):
+            for c in range(3):
+                rb = QRadioButton(); rb.setToolTip("Where the existing image sits when resizing")
+                self.canvas_edit_anchor.addButton(rb, r * 3 + c)
+                ag.addWidget(rb, r, c, Qt.AlignmentFlag.AlignCenter)
+        self.canvas_edit_anchor.button(4).setChecked(True)
+        el.addWidget(anchor)
+        el.addSpacing(6)
+        el.addWidget(QLabel("Fill"))
+        self.canvas_edit_fill_combo = QComboBox()
+        self.canvas_edit_fill_combo.addItems(["Transparent", "White", "Black", "Custom..."])
+        self.canvas_edit_fill_combo.setToolTip("Color for newly added canvas area")
+        self.canvas_edit_fill_combo.currentIndexChanged.connect(self._canvas_edit_fill_changed)
+        el.addWidget(self.canvas_edit_fill_combo)
+        self.canvas_edit_apply_btn = QPushButton("Apply")
+        self.canvas_edit_apply_btn.setToolTip("Apply the new canvas size / padding")
+        self.canvas_edit_apply_btn.clicked.connect(self.apply_canvas_edit)
+        el.addWidget(self.canvas_edit_apply_btn)
+        self.canvas_edit_dialog_btn = QPushButton("More...")
+        self.canvas_edit_dialog_btn.setToolTip("Open the Canvas Size dialog")
+        self.canvas_edit_dialog_btn.clicked.connect(self.canvas_size_dialog)
+        el.addWidget(self.canvas_edit_dialog_btn)
+        el.addStretch(1)
+        self.canvas_edit_panel = ew
+        self.canvas_mode_stack.addWidget(ew)
+        self._canvas_edit_fill = QColor(0, 0, 0, 0)
+        self._canvas_edit_w0 = self._canvas_edit_h0 = 0
+        self._canvas_edit_syncing = False
+
+        # ---- New Blank Canvas
+        nw = QWidget(); nl = QHBoxLayout(nw); nl.setContentsMargins(0, 0, 0, 0); nl.setSpacing(4)
+        nl.addWidget(QLabel("<b>New Blank Canvas:</b>"))
+        nl.addWidget(QLabel("W"))
+        lw, lh = self._blank_last_size()
+        self.blank_w_spin = QSpinBox(); self.blank_w_spin.setRange(self.BLANK_MIN, self.BLANK_MAX)
+        self.blank_w_spin.setValue(lw); self.blank_w_spin.setToolTip("New canvas width (pixels)")
+        nl.addWidget(self.blank_w_spin)
+        nl.addWidget(QLabel("\u00d7 H"))
+        self.blank_h_spin = QSpinBox(); self.blank_h_spin.setRange(self.BLANK_MIN, self.BLANK_MAX)
+        self.blank_h_spin.setValue(lh); self.blank_h_spin.setToolTip("New canvas height (pixels)")
+        nl.addWidget(self.blank_h_spin)
+        nl.addWidget(QLabel("Preset"))
+        self.blank_preset_combo = QComboBox()
+        for pw, ph in self.BLANK_PRESETS:
+            self.blank_preset_combo.addItem(f"{pw}\u00d7{ph}", (pw, ph))
+        self.blank_preset_combo.addItem("Custom", None)
+        self.blank_preset_combo.setToolTip("Pick a preset size")
+        nl.addWidget(self.blank_preset_combo)
+        self.blank_preset_combo.activated.connect(self._blank_preset_picked)
+        self.blank_w_spin.valueChanged.connect(self._blank_size_edited)
+        self.blank_h_spin.valueChanged.connect(self._blank_size_edited)
+        self._blank_sync_preset()
+        nl.addSpacing(10)
+        nl.addWidget(QLabel("Background"))
+        self._blank_color = QColor("#FFFFFF")
+        self.blank_color_btn = QToolButton()
+        self.blank_color_btn.setToolTip("Background color (click to choose a custom color)")
+        self.blank_color_btn.setFixedSize(34, 24)
+        self.blank_color_btn.clicked.connect(self._blank_pick_color)
+        nl.addWidget(self.blank_color_btn)
+        self.blank_transparent_cb = QCheckBox("Transparent")
+        self.blank_transparent_cb.setToolTip("Create a fully transparent canvas instead of a colored background")
+        self.blank_transparent_cb.toggled.connect(lambda _on: self._blank_update_swatch())
+        nl.addWidget(self.blank_transparent_cb)
+        self._blank_update_swatch()
+        nl.addSpacing(10)
+        self.blank_create_btn = QPushButton("Create Canvas")
+        self.blank_create_btn.setToolTip("Create the blank canvas, save it like a screenshot and open it in the Editor")
+        self.blank_create_btn.setStyleSheet("QPushButton { font-weight: bold; }")
+        self.blank_create_btn.clicked.connect(self.create_blank_canvas)
+        nl.addWidget(self.blank_create_btn)
+        nl.addStretch(1)
+        self.canvas_new_panel = nw
+        self.canvas_mode_stack.addWidget(nw)
+
+        self.canvas_mode = "edit"
+        self._add_page("canvas", w, outer)
+        self.set_canvas_mode("edit")
+
+    def _blank_last_size(self) -> tuple[int, int]:
+        def clamp(v, d):
+            try:
+                v = int(v)
+            except (TypeError, ValueError):
+                return d
+            return max(self.BLANK_MIN, min(self.BLANK_MAX, v))
+        return (clamp(getattr(self.settings, "blank_canvas_width", 1280), 1280),
+                clamp(getattr(self.settings, "blank_canvas_height", 720), 720))
+
+    def show_canvas_bar(self):
+        """Ribbon Canvas button: show the Canvas bar, always starting in Edit Canvas mode."""
+        self.set_canvas_mode("edit")
+        self._sync_canvas_edit_controls()
+        self.context_stack.setCurrentWidget(self._ctx_pages["canvas"])
+        self.act_canvas.setChecked(True)
+        if self.scene is None:
+            self.status.emit("Canvas: choose New Blank Canvas to create a fresh canvas")
+        else:
+            self.status.emit("Canvas: edit the current canvas size, or switch to New Blank Canvas")
+
+    def set_canvas_mode(self, mode: str):
+        self.canvas_mode = "new" if mode == "new" else "edit"
+        new = self.canvas_mode == "new"
+        self.canvas_mode_edit_btn.setChecked(not new)
+        self.canvas_mode_new_btn.setChecked(new)
+        self.canvas_mode_stack.setCurrentWidget(self.canvas_new_panel if new else self.canvas_edit_panel)
+        if not new:
+            self._sync_canvas_edit_controls()
+
+    def _sync_canvas_edit_controls(self):
+        has = self.scene is not None
+        for wdg in [self.canvas_edit_w, self.canvas_edit_h, self.canvas_edit_fill_combo,
+                    self.canvas_edit_apply_btn, self.canvas_edit_dialog_btn, *self.canvas_edit_pads.values(),
+                    *self.canvas_edit_anchor.buttons()]:
+            wdg.setEnabled(has)
+        if not has:
+            return
+        self._canvas_edit_syncing = True
+        try:
+            self._canvas_edit_w0 = self.scene.base_image.width()
+            self._canvas_edit_h0 = self.scene.base_image.height()
+            self.canvas_edit_w.setValue(self._canvas_edit_w0)
+            self.canvas_edit_h.setValue(self._canvas_edit_h0)
+            for sp in self.canvas_edit_pads.values():
+                sp.setValue(0)
+            self.canvas_edit_anchor.button(4).setChecked(True)
+            self._canvas_edit_fill = QColor(0, 0, 0, 0)
+            self.canvas_edit_fill_combo.setCurrentIndex(0)
+        finally:
+            self._canvas_edit_syncing = False
+
+    def _canvas_edit_pad_changed(self):
+        if self._canvas_edit_syncing:
+            return
+        p = {k: s.value() for k, s in self.canvas_edit_pads.items()}
+        self._canvas_edit_syncing = True
+        self.canvas_edit_w.setValue(max(1, self._canvas_edit_w0 + p["left"] + p["right"]))
+        self.canvas_edit_h.setValue(max(1, self._canvas_edit_h0 + p["top"] + p["bottom"]))
+        self._canvas_edit_syncing = False
+
+    def _canvas_edit_fill_changed(self, i):
+        if i == 0:
+            self._canvas_edit_fill = QColor(0, 0, 0, 0)
+        elif i == 1:
+            self._canvas_edit_fill = QColor("white")
+        elif i == 2:
+            self._canvas_edit_fill = QColor("black")
+        else:
+            c = QColorDialog.getColor(self._canvas_edit_fill, self, "Canvas fill",
+                                      QColorDialog.ColorDialogOption.ShowAlphaChannel)
+            if c.isValid():
+                self._canvas_edit_fill = c
+
+    def canvas_edit_uses_padding(self) -> bool:
+        return any(s.value() for s in self.canvas_edit_pads.values())
+
+    def canvas_edit_anchor_point(self) -> tuple[float, float]:
+        i = max(0, self.canvas_edit_anchor.checkedId())
+        return ((i % 3) / 2.0, (i // 3) / 2.0)
+
+    def apply_canvas_edit(self):
+        sc = self.scene
+        if sc is None:
+            return
+        fill = QColor(self._canvas_edit_fill)
+        if self.canvas_edit_uses_padding():
+            p = {k: s.value() for k, s in self.canvas_edit_pads.items()}
+            sc.pad_canvas(p["left"], p["top"], p["right"], p["bottom"], fill)
+        else:
+            sc.resize_canvas(self.canvas_edit_w.value(), self.canvas_edit_h.value(),
+                             self.canvas_edit_anchor_point(), fill)
+        self.view.fit()
+        self.status.emit(f"Canvas resized to {sc.base_image.width()} x {sc.base_image.height()}")
+        self._sync_canvas_edit_controls()
+
+    # ---- New Blank Canvas controls
+    def _blank_sync_preset(self):
+        size = (self.blank_w_spin.value(), self.blank_h_spin.value())
+        idx = custom = -1
+        for i in range(self.blank_preset_combo.count()):
+            d = self.blank_preset_combo.itemData(i)
+            if d is None:
+                custom = i
+            elif tuple(d) == size:
+                idx = i
+        self.blank_preset_combo.blockSignals(True)
+        self.blank_preset_combo.setCurrentIndex(idx if idx >= 0 else custom)
+        self.blank_preset_combo.blockSignals(False)
+
+    def _blank_preset_picked(self, i):
+        data = self.blank_preset_combo.itemData(i)
+        if data is None:
+            return
+        for sp, v in ((self.blank_w_spin, data[0]), (self.blank_h_spin, data[1])):
+            sp.blockSignals(True); sp.setValue(int(v)); sp.blockSignals(False)
+        self._blank_sync_preset()
+
+    def _blank_size_edited(self, _v=None):
+        self._blank_sync_preset()
+
+    def _blank_update_swatch(self):
+        if self.blank_transparent_cb.isChecked():
+            self.blank_color_btn.setStyleSheet(
+                "QToolButton { border: 1px dashed #888; border-radius: 3px; background: white; }")
+            self.blank_color_btn.setText("\u2205")
+        else:
+            self.blank_color_btn.setText("")
+            self.blank_color_btn.setStyleSheet(
+                f"QToolButton {{ border: 1px solid #888; border-radius: 3px; background: {self._blank_color.name()}; }}")
+
+    def _blank_pick_color(self):
+        c = QColorDialog.getColor(self._blank_color, self, "Canvas Background Color")
+        if c.isValid():
+            self.set_blank_canvas_color(c)
+
+    def set_blank_canvas_color(self, c: QColor):
+        c = QColor(c)
+        c.setAlpha(255)
+        self._blank_color = c
+        self.blank_transparent_cb.setChecked(False)
+        self._blank_update_swatch()
+
+    def blank_canvas_background(self) -> QColor:
+        return QColor(0, 0, 0, 0) if self.blank_transparent_cb.isChecked() else QColor(self._blank_color)
+
+    def create_blank_canvas(self) -> int:
+        """Create a fresh blank canvas image, save it like a screenshot and open it in the Editor."""
+        w, h = self.blank_w_spin.value(), self.blank_h_spin.value()
+        img = QImage(w, h, QImage.Format.Format_ARGB32_Premultiplied)
+        img.fill(self.blank_canvas_background())
+        self.settings.blank_canvas_width = int(w)
+        self.settings.blank_canvas_height = int(h)
+        try:
+            self.settings.save()
+        except Exception:
+            pass
+        self.save_current()
+        win = self.window()
+        if hasattr(win, "add_blank_canvas") and getattr(win, "editor", None) is self:
+            cid = int(win.add_blank_canvas(img))
+        else:
+            cid = self.library.add_capture(img, title="Blank Canvas", source="canvas")
+            self.document_saved.emit(cid)
+            self.refresh_tray()
+            self.open_capture(cid)
+        # switch back to Edit Canvas mode (for the next Canvas click) and the Select tool
+        self.set_canvas_mode("edit")
+        self.set_tool("select")
+        self.act_canvas.setChecked(False)
+        self.status.emit(f"Created blank canvas {w} x {h}")
+        self.blank_canvas_created.emit(cid)
+        return cid
 
     def _arrow_curved_toggled(self, checked: bool):
         if self._ctx_syncing:
@@ -987,6 +1568,29 @@ class EditorWidget(QWidget):
                     props["ctrl1"] = [c1.x(), c1.y()]
                     props["ctrl2"] = [c2.x(), c2.y()]
                 self.scene.update_items([it], "Curve", **props)
+
+    def _text_curved_toggled(self, checked: bool):
+        if self._ctx_syncing:
+            return
+        self._broadcast_default("text_curved", bool(checked))
+        if self.scene is None:
+            return
+        items = [it for it in self.scene.selected_annotations() if isinstance(it, TextItem)]
+        if items:
+            self.scene.update_items(items, "Curved Text", curved=bool(checked))
+        self._sync_text_style_views()
+
+    def _text_taper_changed(self, value: int):
+        if self._ctx_syncing:
+            return
+        value = max(-100, min(100, int(value)))
+        self._broadcast_default("text_taper", value)
+        if self.scene is None:
+            return
+        items = [it for it in self.scene.selected_annotations() if isinstance(it, TextItem)]
+        if items:
+            self.scene.update_items(items, "Text Taper", taper=value)
+        self._sync_text_style_views()
 
     def _shape_kind_changed(self, kind: str):
         if self._ctx_syncing:
@@ -1077,6 +1681,8 @@ class EditorWidget(QWidget):
             spin(self.callout_font_spin, s.callout_font_size); color(self.callout_text_btn, s.callout_text_color)
             check(self.callout_bold_btn, s.callout_bold); check(self.callout_italic_btn, s.callout_italic)
             check(self.callout_under_btn, s.callout_underline)
+            # Step numbering style
+            combo(self.step_style_combo, self._step_style())
             # Text
             self.font_combo.blockSignals(True); self.font_combo.setCurrentText(s.font_family); self.font_combo.blockSignals(False)
             spin(self.font_spin, s.font_size); color(self.text_color_btn, s.text_color)
@@ -1084,6 +1690,10 @@ class EditorWidget(QWidget):
             check(self.text_under_btn, s.text_underline); check(self.text_outline_cb, s.text_outline_enabled)
             color(self.text_outline_btn, s.text_outline_color); spin(self.text_outline_width_spin, s.text_outline_width)
             check(self.text_shadow_cb, s.text_shadow)
+            check(self.text_curved_btn, getattr(s, "text_curved", False))
+            self.text_taper_spin.blockSignals(True)
+            self.text_taper_spin.setValue(int(getattr(s, "text_taper", 0)))
+            self.text_taper_spin.blockSignals(False)
             # Highlight / Blur
             color(self.highlight_color_btn, s.highlight)
             self.highlight_opacity_slider.blockSignals(True)
@@ -1328,6 +1938,8 @@ class EditorWidget(QWidget):
 
     # ---------------------------------------------------------------- docs
     def set_tool(self, tool: str):
+        if hasattr(self, "act_canvas"):
+            self.act_canvas.setChecked(False)
         if self.scene:
             self.scene.set_tool(tool)
         if tool in self.tool_actions:
@@ -1340,6 +1952,7 @@ class EditorWidget(QWidget):
         self.context_stack.setCurrentWidget(page)
 
     def _on_tool_changed(self, tool):
+        self.act_canvas.setChecked(False)
         if tool in self.tool_actions:
             self.tool_actions[tool].setChecked(True)
         self._switch_context_page(tool)
@@ -1485,7 +2098,8 @@ class EditorWidget(QWidget):
             df = {"font_family": d["font_family"], "font_size": d["font_size"], "text_color": d["text_color"],
                   "text_bold": bool(it.bold), "text_italic": bool(it.italic), "text_underline": bool(it.underline),
                   "text_outline_enabled": bool(it.outline_enabled), "text_outline_color": d.get("outline_color", self.settings.text_outline_color),
-                  "text_outline_width": float(it.outline_width), "text_shadow": d["shadow"]}
+                  "text_outline_width": float(it.outline_width), "text_shadow": d["shadow"],
+                  "text_curved": bool(it.curved), "text_taper": int(it.taper)}
         elif k == "highlight":
             df = {"highlight": d["fill"], "highlight_opacity": float(it.opacity_value)}
         elif k == "blur":
@@ -1564,6 +2178,7 @@ class EditorWidget(QWidget):
                 if it is not None:
                     v._style_inline_editor(v._inline_editor, it)
             v.hover_popup.sync_style_buttons()
+            v.hover_popup.sync_text_curve_controls()
         except RuntimeError:
             pass
 
@@ -1606,7 +2221,8 @@ class EditorWidget(QWidget):
     def _sync_enabled_impl(self):
         sc = self.scene
         has = sc is not None
-        for a in list(self.tool_actions.values()) + [self.act_canvas, self.act_copy, self.act_save,
+        self.act_canvas.setEnabled(True)   # New Blank Canvas works even with an empty library
+        for a in list(self.tool_actions.values()) + [self.act_copy, self.act_save,
                                                      self.act_flatten_all, self.act_reset_steps]:
             a.setEnabled(has)
         self.effects_button.setEnabled(has)
@@ -1651,10 +2267,25 @@ class EditorWidget(QWidget):
         if self.scene and self.scene.flatten():
             self.status.emit("Flattened all annotations onto the image")
 
+    def _step_style(self) -> str:
+        style = getattr(self.settings, "step_number_style", "numbers")
+        return style if style in dict(STEP_STYLE_LABELS) else "numbers"
+
+    def _step_style_changed(self, style):
+        style = style if style in dict(STEP_STYLE_LABELS) else "numbers"
+        self._broadcast_default("step_number_style", style)
+        try:
+            self.settings.save()
+        except Exception:
+            pass
+        nxt = self.scene.step_counter if self.scene else 1
+        self.status.emit(f"Step numbering: {dict(STEP_STYLE_LABELS)[style]} (next step: {format_step_label(nxt, style)})")
+
     def reset_steps(self):
         if self.scene:
             self.scene.reset_steps(1)
-            self.status.emit("Step numbers will restart at 1")
+            first = format_step_label(1, self._step_style())
+            self.status.emit(f"Step counter reset to {first}")
 
     def apply_effect(self, name, **kw):
         if not self.scene:

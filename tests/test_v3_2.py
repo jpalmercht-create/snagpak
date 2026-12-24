@@ -74,7 +74,7 @@ def tips(popup) -> list[str]:
 
 
 def test_version_is_3_2_0():
-    assert snaptray.__version__ in ("3.2.0", "3.3.0", "3.4.0", "3.4.1", "3.4.2", "3.4.3")
+    assert snaptray.__version__ in ("3.2.0", "3.3.0", "3.4.0", "3.4.1", "3.4.2", "3.4.4")
 
 
 # ===================================================== 1. single vs double click, two edit modes

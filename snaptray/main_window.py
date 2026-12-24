@@ -81,6 +81,7 @@ class MainWindow(QMainWindow):
         self.library_view.open_requested.connect(self.open_in_editor)
         self.library_view.changed.connect(self._library_changed)
         self.editor.tray.action_requested.connect(self._tray_action)
+        self.editor.blank_canvas_requested.connect(self.add_blank_canvas)
         self.editor.refresh_tray()
         recent = self.library.recent(1)
         if recent:
@@ -475,6 +476,13 @@ class MainWindow(QMainWindow):
             self.show_library()
         elif action == "editor":
             self.open_in_editor(cid)
+        return cid
+
+    def add_blank_canvas(self, img: QImage) -> int:
+        """New Blank Canvas: store the fresh canvas exactly like a screenshot (Library +
+        ~/Pictures/SnapTray, Quick Access tray slot 1, sidebar) and open it in the Editor."""
+        cid = self.add_capture(img, title="Blank Canvas", source="canvas", action="editor")
+        self.statusBar().showMessage(f"Created blank canvas {img.width()} x {img.height()}", 4000)
         return cid
 
     def open_image_file(self):

@@ -20,7 +20,7 @@ from . import effects
 from .hover_box import HoverEditPopup
 from .items import (HANDLE_CURSORS, KINDS, AnnotationItem, CalloutItem, FreehandItem, ImageItem,
                     StepItem, TextItem, item_from_dict, move_rect_handle, paint_freehand_stroke,
-                    rect_handle_points)
+                    rect_handle_points, format_step_label)
 
 DRAW_TOOLS = ("draw", "arrow", "line", "rect", "ellipse", "callout", "text", "highlight", "blur", "step", "insert")
 TOOLS = ("select",) + DRAW_TOOLS + ("erase", "fill", "cutout", "crop")
@@ -509,6 +509,7 @@ class CanvasScene(QGraphicsScene):
             "text_bold": False, "text_italic": False, "text_underline": False,
             "text_outline_enabled": False, "text_outline_color": "#FFFFFFFF",
             "text_outline_width": 2.0, "text_shadow": False,
+            "text_curved": False, "text_taper": 0,
             # Per-element remembered defaults
             "arrow_color": "#FFE53935", "arrow_width": 4.0, "arrow_line_style": "solid",
             "arrow_start_cap": "none", "arrow_end_cap": "filled", "arrow_curved": False, "arrow_shadow": False,
@@ -709,6 +710,8 @@ class CanvasScene(QGraphicsScene):
             df["text_outline_color"] = d.get("outline_color", df["text_outline_color"])
             df["text_outline_width"] = float(d.get("outline_width", df["text_outline_width"]))
             df["text_shadow"] = bool(d.get("shadow", df["text_shadow"]))
+            df["text_curved"] = bool(d.get("curved", df.get("text_curved", False)))
+            df["text_taper"] = int(d.get("taper", df.get("text_taper", 0)))
         elif k == "highlight":
             df["highlight"] = d.get("fill", df["highlight"])
             df["highlight_opacity"] = float(d.get("opacity", df["highlight_opacity"]))
@@ -947,6 +950,9 @@ class CanvasScene(QGraphicsScene):
             it.outline_color = QColor(df.get("text_outline_color", "#FFFFFFFF"))
             it.outline_width = float(df.get("text_outline_width", 2.0))
             it.shadow = bool(df.get("text_shadow", False))
+            it.taper = max(-100, min(100, int(df.get("text_taper", 0) or 0)))
+            if df.get("text_curved", False):
+                it.set_curved(True)
         elif actual_kind == "highlight":
             it.fill = QColor(df["highlight"])
             it.opacity_value = float(df.get("highlight_opacity", 0.45))
@@ -957,7 +963,7 @@ class CanvasScene(QGraphicsScene):
             it.pen_width = 0
         elif actual_kind == "step":
             it.number = self.step_counter
-            it.text = str(self.step_counter)
+            it.text = format_step_label(self.step_counter, df.get("step_number_style", "numbers"))
             it.step_shape = df.get("step_shape", "circle")
             it.fill = QColor(df.get("step_fill", df["stroke"]))
             it.stroke = QColor(df.get("step_border_color", "#FFFFFFFF"))
@@ -1043,20 +1049,39 @@ class CanvasScene(QGraphicsScene):
         if it is not None:
             self.update_items([it], "Edit Text", text=text)
 
-    def raise_selected(self):
-        top = self.next_z()
-        sel = self.selected_annotations()
-        changes = [(i.to_dict(), dict(i.to_dict(), z=top + n)) for n, i in enumerate(sel)]
-        if changes:
-            self.undo_stack.push(ItemsStateCommand(self, changes, "Bring to Front"))
+    # Floating elements always stay strictly above the base image (z -1000) and
+    # the checker background (z -2000), and below overlays/handles (>= 900_000).
+    BASE_Z = -1000.0
+    OVERLAY_Z = 900_000.0
 
-    def lower_selected(self):
-        zs = [i.zValue() for i in self.annotation_items()]
-        low = (min(zs) - 1) if zs else 0
-        sel = self.selected_annotations()
-        changes = [(i.to_dict(), dict(i.to_dict(), z=low - n)) for n, i in enumerate(sel)]
-        if changes:
-            self.undo_stack.push(ItemsStateCommand(self, changes, "Send to Back"))
+    def _reorder_selected(self, to_front: bool, text: str) -> bool:
+        """Move the selected floating elements to the front (above every other
+        floating element) or to the back (below every other floating element, but
+        still above the base image), keeping their relative order. All floating
+        z-values are renormalised to 1..N so they stay unique, positive and far
+        from the base image / overlay z-values however often the user reorders."""
+        items = self.annotation_items()  # ascending z
+        sel = [i for i in items if i.isSelected()]
+        if not sel:
+            return False
+        sel_ids = {id(i) for i in sel}
+        others = [i for i in items if id(i) not in sel_ids]
+        order = (others + sel) if to_front else (sel + others)
+        if [id(i) for i in order] == [id(i) for i in items] and \
+                all(i.zValue() == float(n + 1) for n, i in enumerate(items)):
+            return False  # already there: no-op, no undo step
+        changes = [(i.to_dict(), dict(i.to_dict(), z=float(n + 1))) for n, i in enumerate(order)]
+        changes = [(b, a) for b, a in changes if b["z"] != a["z"]]
+        if not changes:
+            return False
+        self.undo_stack.push(ItemsStateCommand(self, changes, text))
+        return True
+
+    def raise_selected(self) -> bool:
+        return self._reorder_selected(True, "Bring to Front")
+
+    def lower_selected(self) -> bool:
+        return self._reorder_selected(False, "Send to Back")
 
     def reset_steps(self, value: int = 1):
         self.step_counter = value
@@ -1594,7 +1619,9 @@ class CanvasScene(QGraphicsScene):
                 self.crop_overlay.set_scene_rect(self.doc_rect())
             return
         super().mouseReleaseEvent(e)
-        if (self.tool == "select" or self._select_like_press) and self._press_state and self.undo_stack.index() == self._press_index:
+        # v3.4.4: a press that recorded _press_state is a select/move/resize/handle drag even
+        # if selecting the element switched the active tool (e.g. to Text / Arrow) before release.
+        if self._press_state and self.undo_stack.index() == self._press_index:
             changes = []
             for uid, before in self._press_state.items():
                 it = self.item_by_uid(uid)
@@ -1895,7 +1922,10 @@ class CanvasView(QGraphicsView):
         ed.installEventFilter(self)
         app = QApplication.instance()
         if app is not None and not getattr(self, "_app_filter_installed", False):
-            _app_click_dispatcher().register(self)
+            disp = _app_click_dispatcher()
+            disp.register(self)
+            app.removeEventFilter(disp)
+            app.installEventFilter(disp)   # re-arm in case the filter was dropped
             self._app_filter_installed = True
         ed.show()
         ed.setFocus()
@@ -2028,6 +2058,12 @@ class CanvasView(QGraphicsView):
                 if ann.has_text:
                     menu.addAction("Edit Text", lambda u=ann.uid: self.start_inline_edit(u))
                 menu.addAction("Flatten Selected", sc.flatten_selected)
+                menu.addSeparator()
+                # Z-order: applies to the whole current floating selection
+                # (the right-clicked element, or every selected element if it is part of one).
+                menu.addAction("Bring to Front", sc.raise_selected)
+                menu.addAction("Send to Back", sc.lower_selected)
+                menu.addSeparator()
                 menu.addAction("Delete", sc.delete_selected)
             else:
                 # Case C: image background -> whole image with all floating elements

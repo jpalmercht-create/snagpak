@@ -12,7 +12,7 @@ import random
 import uuid
 
 from PyQt6.QtCore import QBuffer, QByteArray, QIODevice, QLineF, QPointF, QRect, QRectF, Qt
-from PyQt6.QtGui import (QBrush, QColor, QFont, QFontMetricsF, QImage, QPainter, QPainterPath,
+from PyQt6.QtGui import (QBrush, QColor, QFont, QFontMetricsF, QImage, QPainter, QPainterPath, QTransform,
                          QPainterPathStroker, QPen, QPolygonF, QTextOption)
 from PyQt6.QtWidgets import QGraphicsItem
 
@@ -27,6 +27,7 @@ HANDLE_CURSORS = {
     "l": _C.SizeHorCursor, "r": _C.SizeHorCursor,
     "p1": _C.CrossCursor, "p2": _C.CrossCursor,
     "c1": _C.OpenHandCursor, "c2": _C.OpenHandCursor,
+    "tp1": _C.CrossCursor, "tp2": _C.CrossCursor,
     "tail": _C.OpenHandCursor,
 }
 SELECTION_BLUE = QColor("#1a73e8")
@@ -865,10 +866,25 @@ class TextItem(RectItem):
         self.outline_enabled = False
         self.outline_color = QColor("#FFFFFF")
         self.outline_width = 2.0
+        # v3.4.4: curved text (cubic Bezier, same c1/c2 handles as arrows) + size taper
+        self.curved = False
+        self.taper = 0
+        self.curve_ready = False
+        self.curve_p1 = QPointF(0, 0)
+        self.curve_p2 = QPointF(100, 0)
+        self.ctrl1 = QPointF(33, -30)
+        self.ctrl2 = QPointF(66, -30)
 
     def geometry(self):
         d = super().geometry()
         d.update({
+            "curved": bool(self.curved),
+            "taper": int(self.taper),
+            "curve_ready": bool(self.curve_ready),
+            "curve_p1": [self.curve_p1.x(), self.curve_p1.y()],
+            "curve_p2": [self.curve_p2.x(), self.curve_p2.y()],
+            "ctrl1": [self.ctrl1.x(), self.ctrl1.y()],
+            "ctrl2": [self.ctrl2.x(), self.ctrl2.y()],
             "bold": bool(self.bold),
             "italic": bool(self.italic),
             "underline": bool(self.underline),
@@ -892,6 +908,26 @@ class TextItem(RectItem):
             self.outline_color = QColor(d["outline_color"])
         if "outline_width" in d:
             self.outline_width = float(d["outline_width"])
+        if "taper" in d:
+            try:
+                self.taper = max(-100, min(100, int(round(float(d["taper"])))))
+            except (TypeError, ValueError):
+                self.taper = 0
+        for key in ("curve_p1", "curve_p2", "ctrl1", "ctrl2"):
+            if key in d:
+                setattr(self, key, QPointF(float(d[key][0]), float(d[key][1])))
+        if "curve_ready" in d:
+            self.curve_ready = bool(d["curve_ready"])
+        elif any(k in d for k in ("curve_p1", "curve_p2", "ctrl1", "ctrl2")) and not self.curve_ready:
+            if "curve_p1" not in d or "curve_p2" not in d:
+                a1, a2 = self.auto_span()
+                if "curve_p1" not in d:
+                    self.curve_p1 = a1
+                if "curve_p2" not in d:
+                    self.curve_p2 = a2
+            self.curve_ready = True
+        if "curved" in d:
+            self.set_curved(bool(d["curved"]))
 
     def make_font(self) -> QFont:
         f = super().make_font()
@@ -926,6 +962,199 @@ class TextItem(RectItem):
                 p.drawLine(QPointF(inner.left(), uy), QPointF(inner.left() + w, uy))
                 uy += lh
 
+
+    # ------------------------------------------------ v3.4.4 curved / tapered text
+    def _special_text(self) -> bool:
+        return bool(self.curved) or int(self.taper) != 0
+
+    def taper_scales(self, n: int) -> list[float]:
+        """Per-character size multipliers for *n* characters (see module doc above)."""
+        t = max(-100, min(100, int(self.taper)))
+        if t == 0 or n <= 0:
+            return [1.0] * max(0, n)
+        end_small = max(0.25, 1.0 - 0.75 * (abs(t) / 100.0))
+        out = []
+        for i in range(n):
+            u = 0.0 if n == 1 else i / (n - 1)
+            if t > 0:      # large -> small
+                out.append(1.0 + (end_small - 1.0) * u)
+            else:          # small -> large
+                out.append(end_small + (1.0 - end_small) * u)
+        return out
+
+    def _lines(self) -> list[str]:
+        return self.text.splitlines() or [""]
+
+    def _base_layout(self):
+        """(inner rect, font metrics, line height, first baseline y) of straight text."""
+        f = self.make_font()
+        f.setUnderline(False)
+        fm = QFontMetricsF(f)
+        inner = self.rect.adjusted(self.PAD, self.PAD, -self.PAD, -self.PAD)
+        lh = fm.lineSpacing()
+        total_h = lh * len(self._lines())
+        y = inner.top() + max(0.0, (inner.height() - total_h) / 2.0) + fm.ascent()
+        return inner, fm, lh, y
+
+    def _line_advances(self, line: str, fm: QFontMetricsF, scales: list[float]) -> list[float]:
+        adv = []
+        for i, ch in enumerate(line):
+            if i + 1 < len(line):
+                a = fm.horizontalAdvance(line[: i + 1]) - fm.horizontalAdvance(line[:i])
+            else:
+                a = fm.horizontalAdvance(ch)
+            adv.append(max(0.0, a) * scales[i])
+        return adv
+
+    def auto_span(self) -> tuple[QPointF, QPointF]:
+        """Baseline start / end of the (widest) text line in item coordinates."""
+        inner, fm, lh, y = self._base_layout()
+        lines = self._lines()
+        w = 0.0
+        for line in lines:
+            sc = self.taper_scales(len(line))
+            w = max(w, sum(self._line_advances(line, fm, sc)), fm.horizontalAdvance(line))
+        w = max(w, 40.0)
+        return QPointF(inner.left(), y), QPointF(inner.left() + w, y)
+
+    def _default_text_controls(self, p1: QPointF, p2: QPointF) -> tuple[QPointF, QPointF]:
+        dx, dy = p2.x() - p1.x(), p2.y() - p1.y()
+        length = max(1.0, math.hypot(dx, dy))
+        # upward normal (screen y grows downward)
+        nx, ny = dy / length, -dx / length
+        if ny > 0:
+            nx, ny = -nx, -ny
+        arch = min(70.0, max(18.0, length * 0.28))
+        c1 = QPointF(p1.x() + dx / 3.0 + nx * arch, p1.y() + dy / 3.0 + ny * arch)
+        c2 = QPointF(p1.x() + 2.0 * dx / 3.0 + nx * arch, p1.y() + 2.0 * dy / 3.0 + ny * arch)
+        return c1, c2
+
+    def ensure_curve(self) -> None:
+        if not self.curve_ready:
+            self.curve_p1, self.curve_p2 = self.auto_span()
+            self.ctrl1, self.ctrl2 = self._default_text_controls(self.curve_p1, self.curve_p2)
+            self.curve_ready = True
+
+    def set_curved(self, on: bool) -> None:
+        on = bool(on)
+        if on:
+            self.ensure_curve()
+        self.curved = on
+
+    def curve_path(self) -> QPainterPath:
+        self.ensure_curve()
+        path = QPainterPath(self.curve_p1)
+        path.cubicTo(self.ctrl1, self.ctrl2, self.curve_p2)
+        return path
+
+    def _curve_point(self, path: QPainterPath, s: float) -> tuple[QPointF, float]:
+        """Point and tangent angle (degrees, Qt convention) at arc length *s*;
+        extrapolates linearly past both ends."""
+        L = path.length()
+        if L <= 1e-6:
+            return QPointF(self.curve_p1), 0.0
+        if s < 0.0:
+            a0 = path.angleAtPercent(0.0)
+            t = path.pointAtPercent(min(1.0, 1.0 / L))
+            d = t - self.curve_p1
+            n = math.hypot(d.x(), d.y()) or 1.0
+            return QPointF(self.curve_p1.x() + d.x() / n * s, self.curve_p1.y() + d.y() / n * s), a0
+        if s > L:
+            a1 = path.angleAtPercent(1.0)
+            t = path.pointAtPercent(max(0.0, 1.0 - 1.0 / L))
+            d = self.curve_p2 - t
+            n = math.hypot(d.x(), d.y()) or 1.0
+            e = s - L
+            return QPointF(self.curve_p2.x() + d.x() / n * e, self.curve_p2.y() + d.y() / n * e), a1
+        pct = path.percentAtLength(s)
+        return path.pointAtPercent(pct), path.angleAtPercent(pct)
+
+    def glyph_layout(self) -> list[dict]:
+        """Placement of every character: dict(ch, x, y, angle, scale, adv, base_adv, line).
+
+        Straight text: characters share the baseline, left aligned at the inner left.
+        Curved text: each line is centred on the curve by arc length; later lines are
+        offset along the curve normal (downwards)."""
+        inner, fm, lh, y0 = self._base_layout()
+        lines = self._lines()
+        out: list[dict] = []
+        path = self.curve_path() if self.curved else None
+        L = path.length() if path is not None else 0.0
+        n_lines = len(lines)
+        for li, line in enumerate(lines):
+            scales = self.taper_scales(len(line))
+            advs = self._line_advances(line, fm, scales)
+            total = sum(advs)
+            if path is None:
+                x = inner.left()
+                y = y0 + li * lh
+                for i, ch in enumerate(line):
+                    out.append({"ch": ch, "x": x + advs[i] / 2.0, "y": y, "angle": 0.0,
+                                "scale": scales[i], "adv": advs[i], "line": li,
+                                "start": x})
+                    x += advs[i]
+            else:
+                s = (L - total) / 2.0
+                off = (li - (n_lines - 1) / 2.0) * lh
+                for i, ch in enumerate(line):
+                    mid = s + advs[i] / 2.0
+                    pt, ang = self._curve_point(path, mid)
+                    rad = math.radians(ang)
+                    # downward normal = tangent rotated +90deg in screen coords
+                    nx, ny = math.sin(rad), math.cos(rad)
+                    out.append({"ch": ch, "x": pt.x() + nx * off, "y": pt.y() + ny * off,
+                                "angle": ang, "scale": scales[i], "adv": advs[i], "line": li,
+                                "start": s})
+                    s += advs[i]
+        return out
+
+    def _glyph_paths(self):
+        """(fill path, list of underline segments as (QTransform-free) tuples)."""
+        f = self.make_font()
+        f.setUnderline(False)
+        fm = QFontMetricsF(f)
+        fill = QPainterPath()
+        unders = []
+        for g in self.glyph_layout():
+            if not g["ch"].strip():
+                continue
+            base_adv = g["adv"] / g["scale"] if g["scale"] else 0.0
+            gp = QPainterPath()
+            gp.addText(QPointF(-base_adv / 2.0, 0.0), f, g["ch"])
+            tr = QTransform()
+            tr.translate(g["x"], g["y"])
+            tr.rotate(-g["angle"])
+            tr.scale(g["scale"], g["scale"])
+            fill.addPath(tr.map(gp))
+            if self.underline:
+                up = fm.underlinePos() * g["scale"]
+                a = QPointF(-g["adv"] / 2.0, up)
+                b = QPointF(g["adv"] / 2.0, up)
+                tr2 = QTransform()
+                tr2.translate(g["x"], g["y"])
+                tr2.rotate(-g["angle"])
+                unders.append((tr2.map(a), tr2.map(b), g["scale"]))
+        return fill, unders
+
+    def _paint_special_text(self, p: QPainter):
+        path, unders = self._glyph_paths()
+        if self.outline_enabled:
+            pen = QPen(self.outline_color, max(1.0, self.outline_width * 2.0))
+            pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+            p.setPen(pen)
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawPath(path)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(self.text_color)
+            p.drawPath(path)
+        else:
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(self.text_color)
+            p.drawPath(path)
+        for a, b, sc in unders:
+            p.setPen(QPen(self.text_color, max(1.0, self.font_size * sc / 14.0)))
+            p.drawLine(a, b)
+
     def paint_content(self, p):
         if self.fill.alpha() > 0:
             p.setPen(Qt.PenStyle.NoPen)
@@ -933,7 +1162,9 @@ class TextItem(RectItem):
             p.drawRoundedRect(self.rect, 6, 6)
         f = self.make_font()
         inner = self.rect.adjusted(self.PAD, self.PAD, -self.PAD, -self.PAD)
-        if self.outline_enabled:
+        if self._special_text():
+            self._paint_special_text(p)
+        elif self.outline_enabled:
             self._draw_outlined_text(p, inner, f)
         else:
             p.setPen(QPen(self.text_color))
@@ -941,6 +1172,126 @@ class TextItem(RectItem):
             opt = QTextOption(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
             opt.setWrapMode(QTextOption.WrapMode.WordWrap)
             p.drawText(inner, self.text, opt)
+
+
+    # ---- curved text geometry / handles --------------------------------
+    def content_rect(self):
+        r = QRectF(self.rect)
+        if self._special_text() and self.text:
+            g, unders = self._glyph_paths()
+            gb = g.boundingRect()
+            if self.outline_enabled:
+                m = max(1.0, self.outline_width * 2.0) / 2.0 + 1.0
+                gb = gb.adjusted(-m, -m, m, m)
+            if not gb.isEmpty():
+                r = r.united(gb)
+            for a, b, _sc in unders:
+                r = r.united(QRectF(a, b).normalized().adjusted(-2, -2, 2, 2))
+        if self.curved and self.curve_ready:
+            for pt in (self.curve_p1, self.curve_p2, self.ctrl1, self.ctrl2):
+                r = r.united(QRectF(pt.x() - 0.5, pt.y() - 0.5, 1.0, 1.0))
+        return r
+
+    def handles(self):
+        h = rect_handle_points(self.rect)
+        if self.curved:
+            self.ensure_curve()
+            h["tp1"] = QPointF(self.curve_p1)
+            h["tp2"] = QPointF(self.curve_p2)
+            h["c1"] = QPointF(self.ctrl1)
+            h["c2"] = QPointF(self.ctrl2)
+        return h
+
+    def move_handle(self, key, p, shift=False):
+        if key in ("c1", "c2", "tp1", "tp2"):
+            self.ensure_curve()
+            if key == "c1":
+                self.ctrl1 = QPointF(p)
+            elif key == "c2":
+                self.ctrl2 = QPointF(p)
+            elif key == "tp1":
+                self.curve_p1 = QPointF(p)
+            else:
+                self.curve_p2 = QPointF(p)
+            return
+        old = QRectF(self.rect)
+        super().move_handle(key, p, shift)
+        new = QRectF(self.rect)
+        if self.curve_ready and old.width() > 0 and old.height() > 0 and old != new:
+            sx = new.width() / old.width()
+            sy = new.height() / old.height()
+            for k in ("curve_p1", "curve_p2", "ctrl1", "ctrl2"):
+                pt = getattr(self, k)
+                setattr(self, k, QPointF(new.left() + (pt.x() - old.left()) * sx,
+                                         new.top() + (pt.y() - old.top()) * sy))
+
+    def paint_selection(self, p: QPainter) -> None:
+        if self.curved and not self._exporting():
+            self.ensure_curve()
+            p.save()
+            guide = QPen(CURVE_HANDLE_ORANGE, 0, Qt.PenStyle.DotLine)
+            p.setPen(guide)
+            p.drawLine(self.curve_p1, self.ctrl1)
+            p.drawLine(self.curve_p2, self.ctrl2)
+            p.restore()
+        super().paint_selection(p)
+
+
+# ------------------------------------------------------------------ Step numbering styles (v3.4.4)
+STEP_STYLE_LABELS = [
+    ("numbers", "1, 2, 3"),
+    ("upper_alpha", "A, B, C"),
+    ("lower_alpha", "a, b, c"),
+    ("upper_roman", "I, II, III"),
+    ("lower_roman", "i, ii, iii"),
+]
+STEP_STYLES = tuple(k for k, _ in STEP_STYLE_LABELS)
+
+_ROMAN_TABLE = ((1000, "M"), (900, "CM"), (500, "D"), (400, "CD"), (100, "C"), (90, "XC"),
+                (50, "L"), (40, "XL"), (10, "X"), (9, "IX"), (5, "V"), (4, "IV"), (1, "I"))
+
+
+def _alpha_label(n: int, upper: bool) -> str:
+    out = ""
+    base = ord("A") if upper else ord("a")
+    while n > 0:
+        n, rem = divmod(n - 1, 26)
+        out = chr(base + rem) + out
+    return out
+
+
+def _roman_label(n: int) -> str:
+    out = []
+    for val, sym in _ROMAN_TABLE:
+        while n >= val:
+            out.append(sym)
+            n -= val
+    return "".join(out)
+
+
+def format_step_label(n: int, style: str = "numbers") -> str:
+    """Format step number *n* (1-based) in the chosen numbering style.
+
+    styles: numbers | upper_alpha | lower_alpha | upper_roman | lower_roman
+    Alpha styles are spreadsheet-style (bijective base-26: 26 -> Z, 27 -> AA).
+    Roman styles cover 1..3999 and fall back to the plain number outside that range.
+    """
+    try:
+        n = int(n)
+    except (TypeError, ValueError):
+        return str(n)
+    if n < 1:
+        return str(n)
+    if style == "upper_alpha":
+        return _alpha_label(n, True)
+    if style == "lower_alpha":
+        return _alpha_label(n, False)
+    if style in ("upper_roman", "lower_roman"):
+        if n > 3999:
+            return str(n)
+        r = _roman_label(n)
+        return r.lower() if style == "lower_roman" else r
+    return str(n)
 
 
 # ------------------------------------------------------------------ Step badge
@@ -1050,9 +1401,26 @@ class StepItem(RectItem):
         f.setUnderline(bool(self.underline))
         display = self.text
         px = max(8, int(self.font_size))
-        if len(display) > 2:
-            px = max(8, int(min(px, self.rect.width() * 0.72 / max(1, len(display) * 0.55))))
         f.setPixelSize(px)
+        if len(display) > 2:
+            # Multi-character labels (Roman III / VIII / XVIII, or AA): shrink to fit inside
+            # the usable inner area of the badge shape instead of clipping.
+            inner = {"diamond": 0.46, "hexagon": 0.62}.get(self.step_shape, 0.72)
+            avail_w = max(6.0, self.rect.width() * inner - self.pen_width * 2.0)
+            avail_h = max(6.0, self.rect.height() * (0.5 if self.step_shape == "diamond" else 0.7))
+            fm = QFontMetricsF(f)
+            tw = fm.horizontalAdvance(display)
+            th = fm.tightBoundingRect(display).height() or fm.height()
+            scale = min(1.0, avail_w / max(1.0, tw), avail_h / max(1.0, th))
+            fitted = max(4, int(px * scale)) if scale < 1.0 else px
+            # keep the previous length-based estimate as an upper bound (never grows labels)
+            legacy = max(8, int(min(px, self.rect.width() * 0.72 / max(1, len(display) * 0.55))))
+            px = max(6, min(fitted, legacy))
+            if len(display) > 4:
+                # Very long labels (e.g. MMMCMXCIX): allow shrinking below the old floor so the
+                # text stays inside the badge with a little padding.
+                px = max(4, min(px, fitted))
+            f.setPixelSize(px)
         p.setFont(f)
         p.setPen(self.text_color)
         p.drawText(self.rect, int(Qt.AlignmentFlag.AlignCenter), display)

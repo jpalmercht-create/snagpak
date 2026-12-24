@@ -73,6 +73,8 @@ class Settings:
     text_outline_color: str = "#FFFFFFFF"
     text_outline_width: float = 2.0
     text_shadow: bool = False
+    text_curved: bool = False
+    text_taper: int = 0
 
     # Arrow / Line last-edited settings
     arrow_color: str = "#FFE53935"
@@ -123,6 +125,7 @@ class Settings:
     step_text_color: str = "#FFFFFFFF"
     step_size: float = 38.0
     step_shadow: bool = False
+    step_number_style: str = "numbers"        # numbers | upper_alpha | lower_alpha | upper_roman | lower_roman
 
     # Free Draw last-edited settings
     draw_mode: str = "float"               # float | flat
@@ -142,6 +145,10 @@ class Settings:
     blur_strength: int = 10
     cutout_orientation: str = "horizontal" # horizontal | vertical
     cutout_edge: str = "smooth"            # smooth | blurred | sawtooth | wave | torn
+
+    # New Blank Canvas: last-used size (fresh settings default to 1280 x 720)
+    blank_canvas_width: int = 1280
+    blank_canvas_height: int = 720
 
     active_profile: int = 0
     profiles: list[CaptureProfile] = field(default_factory=default_profiles)

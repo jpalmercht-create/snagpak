@@ -305,6 +305,18 @@ class HoverEditPopup(QFrame):
                 b.setChecked(bool(getattr(it, prop)))
                 b.blockSignals(False)
 
+    def sync_text_curve_controls(self):
+        """Refresh Curved / Taper from the current Text item (toolbar or undo changed them)."""
+        it = self._current_item()
+        if it is None or not isinstance(it, TextItem) or not self.isVisible():
+            return
+        cb = self.findChild(QPushButton, "text_curved_btn")
+        if cb is not None:
+            cb.blockSignals(True); cb.setChecked(bool(it.curved)); cb.blockSignals(False)
+        tp = self.findChild(QSpinBox, "text_taper_spin")
+        if tp is not None:
+            tp.blockSignals(True); tp.setValue(int(it.taper)); tp.blockSignals(False)
+
     def _current_item(self) -> AnnotationItem | None:
         if self.scene is None or self.item_uid is None:
             return None
@@ -820,6 +832,25 @@ class HoverEditPopup(QFrame):
         sh.setChecked(item.shadow)
         sh.toggled.connect(lambda v: self._update("Text Shadow", shadow=bool(v)))
         r2.addWidget(sh)
+
+        r3 = self._row()
+        cb = QPushButton("Curved")
+        cb.setCheckable(True)
+        cb.setChecked(bool(item.curved))
+        cb.setObjectName("text_curved_btn")
+        cb.setToolTip("Curve the text along a bendable curve (drag the orange handles)")
+        cb.toggled.connect(lambda v: self._update("Curved Text", curved=bool(v)))
+        r3.addWidget(cb)
+        r3.addWidget(QLabel("Taper"))
+        tp = QSpinBox()
+        tp.setRange(-100, 100)
+        tp.setSingleStep(10)
+        tp.setSuffix("%")
+        tp.setValue(int(item.taper))
+        tp.setObjectName("text_taper_spin")
+        tp.setToolTip("Character size taper: + shrinks large -> small, - grows small -> large, 0 = uniform")
+        tp.valueChanged.connect(lambda v: self._update("Text Taper", taper=int(v)))
+        r3.addWidget(tp)
 
     # ---- Pasted / Inserted Image (v3.4) ---------------------------------
     def _build_image_controls(self, item: ImageItem):
