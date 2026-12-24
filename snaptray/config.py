@@ -181,6 +181,14 @@ class Settings:
 def gnome_print_screen_commands(command: str | None = None, binding: str = "Print") -> list[list[str]]:
     """Return the gsettings commands that bind Print Screen to SnapTray on GNOME."""
     snaptray_bin = shutil.which("snaptray") or str(Path.home() / ".local" / "bin" / "snaptray")
+    appimage = os.environ.get("APPIMAGE")
+    if command is None and appimage:
+        # Running from an AppImage: bind the shortcut to the AppImage file itself,
+        # since there is usually no `snaptray` on PATH.
+        snaptray_bin = appimage
+        if any(ch.isspace() for ch in snaptray_bin):
+            import shlex
+            snaptray_bin = shlex.quote(snaptray_bin)
     cmd = command or f"{snaptray_bin} --capture region"
     slot = "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/snaptray/"
     schema = f"org.gnome.settings-daemon.plugins.media-keys.custom-keybinding:{slot}"

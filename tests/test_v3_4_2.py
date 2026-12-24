@@ -320,3 +320,30 @@ def test_hover_with_nothing_selected_still_opens_box(editor):
     sc.clearSelection()
     hover(ed, b)
     assert ed.view.hover_popup.isVisible() and ed.view.hover_popup.item_uid == b.uid
+
+
+def test_gnome_print_screen_uses_appimage_path(monkeypatch):
+    from snaptray import config
+    monkeypatch.setenv("APPIMAGE", "/home/joe/Apps/SnapTray-3.4.1-x86_64.AppImage")
+    cmds = config.gnome_print_screen_commands()
+    assert ["gsettings", "set",
+            "org.gnome.settings-daemon.plugins.media-keys.custom-keybinding:"
+            "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/snaptray/",
+            "command", "/home/joe/Apps/SnapTray-3.4.1-x86_64.AppImage --capture region"] in cmds
+
+
+def test_gnome_print_screen_appimage_explicit_command_wins(monkeypatch):
+    from snaptray import config
+    monkeypatch.setenv("APPIMAGE", "/home/joe/Apps/SnapTray.AppImage")
+    cmds = config.gnome_print_screen_commands("snaptray --capture region")
+    assert any(c[-2:] == ["command", "snaptray --capture region"] for c in cmds)
+
+
+def test_gnome_print_screen_without_appimage_unchanged(monkeypatch):
+    import shutil
+    from pathlib import Path
+    from snaptray import config
+    monkeypatch.delenv("APPIMAGE", raising=False)
+    expected = shutil.which("snaptray") or str(Path.home() / ".local" / "bin" / "snaptray")
+    cmds = config.gnome_print_screen_commands()
+    assert any(c[-2:] == ["command", f"{expected} --capture region"] for c in cmds)

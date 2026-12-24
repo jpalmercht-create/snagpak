@@ -1,0 +1,71 @@
+name: Release
+
+# Builds the .deb, source tarball and AppImage when a v* tag is pushed and
+# attaches them (plus SHA256SUMS.txt) to the GitHub Release for that tag.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install build and test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libegl1 libgl1 libxkbcommon0 libdbus-1-3 libfontconfig1 libglib2.0-0 desktop-file-utils
+          python -m pip install --upgrade pip
+          pip install PyQt6 Pillow pytest pyinstaller
+
+      - name: Run tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python -m pytest -q --no-header -p no:cacheprovider tests
+
+      - name: Check desktop entry
+        run: desktop-file-validate packaging/snaptray.desktop
+
+      - name: Build .deb and source tarball
+        run: python3 scripts/build_release.py --out "$GITHUB_WORKSPACE/release-files"
+
+      - name: Build AppImage
+        run: python3 scripts/build_appimage.py --out "$GITHUB_WORKSPACE/release-files"
+
+      - name: Smoke-test AppImage
+        run: |
+          cd release-files
+          APP=$(ls SnapTray-*-x86_64.AppImage)
+          chmod +x "$APP"
+          "./$APP" --appimage-extract-and-run --help
+          "./$APP" --appimage-extract-and-run --version
+          sha256sum -c SHA256SUMS.txt
+          ls -la
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: snaptray-release-files
+          path: release-files/*
+
+      - name: Attach files to the GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd release-files
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" ./* --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" ./* --title "SnapTray ${GITHUB_REF_NAME#v}" --generate-notes
+          fi
