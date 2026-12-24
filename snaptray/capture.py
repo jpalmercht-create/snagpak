@@ -12,6 +12,7 @@ QScreen.grabWindow (X11 / headless).
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import sys
 import subprocess
@@ -59,14 +60,17 @@ def uri_to_path(uri: str) -> str:
     if u.scheme not in ("file", ""):
         raise CaptureError(f"unsupported uri {uri}")
     if sys.platform == "win32":
-        # Windows file URIs: file:///C:/dir/a.png -> C:\dir\a.png (also accept the
+        # Windows drive paths: file:///C:/dir/a.png -> C:\dir\a.png (also accept the
         # non-standard file://C:/dir/a.png form); file://server/share/a.png -> UNC path.
+        # Other paths (e.g. file:///tmp/a.png in tests) are returned unchanged.
         from urllib.request import url2pathname
+        drive = re.compile(r"^/?[A-Za-z]:[\\/]")
         if u.netloc and len(u.netloc) == 2 and u.netloc[1] == ":":
             return url2pathname("/" + u.netloc + u.path)
+        if drive.match(u.path):
+            return url2pathname(u.path)
         if u.netloc and u.netloc.lower() != "localhost":
             return "\\\\" + u.netloc + url2pathname(u.path)
-        return url2pathname(u.path)
     return unquote(u.path)
 
 

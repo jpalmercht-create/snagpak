@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import os
 
-from .qt import QObject, pyqtSignal
+from .qt import QObject, QTimer, pyqtSignal
 from .qt import QLocalServer, QLocalSocket
 
 CONNECT_TIMEOUT_MS = 400
@@ -81,6 +81,25 @@ class SingleInstanceServer(QObject):
         self._clients: list[QLocalSocket] = []
         self._buffers: dict[int, bytes] = {}
         self.listening = False
+        # Some platforms (seen with Qt 5 on Windows named pipes) do not always deliver
+        # readyRead/disconnected for a client that writes and disconnects right away.
+        # Poll connected clients so forwarded commands are never lost.
+        self._poll = QTimer(self)
+        self._poll.setInterval(40)
+        self._poll.timeout.connect(self._poll_clients)
+
+    def _poll_clients(self):
+        for sock in list(self._clients):
+            try:
+                if sock.bytesAvailable():
+                    self._on_ready_read(sock)
+                if sock.state() == QLocalSocket.LocalSocketState.UnconnectedState and sock in self._clients:
+                    self._on_disconnected(sock)
+            except RuntimeError:
+                if sock in self._clients:
+                    self._clients.remove(sock)
+        if not self._clients:
+            self._poll.stop()
 
     def listen(self) -> bool:
         if self.server.listen(self.name):
@@ -105,6 +124,8 @@ class SingleInstanceServer(QObject):
             if sock is None:
                 continue
             self._clients.append(sock)
+            if not self._poll.isActive():
+                self._poll.start()
             self._buffers[id(sock)] = b""
             sock.readyRead.connect(lambda s=sock: self._on_ready_read(s))
             sock.disconnected.connect(lambda s=sock: self._on_disconnected(s))
