@@ -64,9 +64,10 @@
   <releases>
     <release version="3.4.8" date="2026-12-24">
       <description>
-        <p>Linux startup fix:</p>
+        <p>Linux startup fix and a stronger Sharpen effect:</p>
         <ul>
           <li>Fixed SnapTray failing to start on Ubuntu from the .deb when the optional PyQt6.QtSvg module is not installed.</li>
+          <li>New Effects &gt; Sharpen... dialog with Strength and Radius sliders, using a clearly visible Unsharp Mask.</li>
         </ul>
       </description>
     </release>

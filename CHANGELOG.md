@@ -10,6 +10,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Linux (.deb): SnapTray failed to start on Ubuntu and other Debian-based systems because `PyQt6.QtSvg` was imported as a hard requirement, but Ubuntu's `python3-pyqt6` package does not include it (it lives in the separate `python3-pyqt6.qtsvg` package). `QtSvg` is now optional: without it, the app icon is drawn with the built-in QPainter logo and SVG imports fall back cleanly.
 
+### Improved
+
+- Effects > **Sharpen...** now opens a dialog with **Strength** (25% - 400%, default 150%) and **Radius** (0.5 - 5.0 px, default 2.0 px) sliders with live value labels and Apply / Cancel buttons. Sharpen uses a proper Unsharp Mask, so the effect is clearly visible on screenshots (the old Sharpen used a subtle 3x3 filter that barely changed anything). Transparency is preserved, and the previous `sharpen(factor=...)` call still works.
+
 ## [3.4.7] - 2026-12-24
 
 ### Added

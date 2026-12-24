@@ -80,6 +80,64 @@ def load_image_with_alpha(path: str) -> QImage | None:
     return effects.to_argb(img)
 
 
+class SharpenDialog(QDialog):
+    """Effects > Sharpen...: Unsharp Mask strength and radius sliders with live value labels."""
+
+    STRENGTH_MIN, STRENGTH_MAX, STRENGTH_DEFAULT = 25, 400, 150
+    RADIUS_MIN, RADIUS_MAX, RADIUS_DEFAULT = 5, 50, 20  # slider units are tenths of a pixel
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Sharpen")
+        lay = QVBoxLayout(self)
+        grid = QGridLayout()
+
+        self.strength_slider = QSlider(Qt.Orientation.Horizontal)
+        self.strength_slider.setRange(self.STRENGTH_MIN, self.STRENGTH_MAX)
+        self.strength_slider.setSingleStep(5)
+        self.strength_slider.setPageStep(25)
+        self.strength_slider.setValue(self.STRENGTH_DEFAULT)
+        self.strength_label = QLabel()
+        self.strength_label.setMinimumWidth(48)
+
+        self.radius_slider = QSlider(Qt.Orientation.Horizontal)
+        self.radius_slider.setRange(self.RADIUS_MIN, self.RADIUS_MAX)
+        self.radius_slider.setSingleStep(1)
+        self.radius_slider.setPageStep(5)
+        self.radius_slider.setValue(self.RADIUS_DEFAULT)
+        self.radius_label = QLabel()
+        self.radius_label.setMinimumWidth(48)
+
+        grid.addWidget(QLabel("Strength"), 0, 0)
+        grid.addWidget(self.strength_slider, 0, 1)
+        grid.addWidget(self.strength_label, 0, 2)
+        grid.addWidget(QLabel("Radius"), 1, 0)
+        grid.addWidget(self.radius_slider, 1, 1)
+        grid.addWidget(self.radius_label, 1, 2)
+        grid.setColumnStretch(1, 1)
+        lay.addLayout(grid)
+
+        self.strength_slider.valueChanged.connect(self._update_labels)
+        self.radius_slider.valueChanged.connect(self._update_labels)
+        self._update_labels()
+
+        bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Apply | QDialogButtonBox.StandardButton.Cancel)
+        bb.button(QDialogButtonBox.StandardButton.Apply).clicked.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        lay.addWidget(bb)
+        self.setMinimumWidth(340)
+
+    def _update_labels(self, *_):
+        self.strength_label.setText(f"{self.strength()}%")
+        self.radius_label.setText(f"{self.radius():.1f} px")
+
+    def strength(self) -> int:
+        return int(self.strength_slider.value())
+
+    def radius(self) -> float:
+        return self.radius_slider.value() / 10.0
+
+
 class CanvasSizeDialog(QDialog):
     """Exact size or directional padding, 9-point anchor and fill colour (Transparent default)."""
 
@@ -643,7 +701,7 @@ class EditorWidget(QWidget):
         cf.addAction("Brightness / Contrast...", self._bc_effect)
         m.addAction("Greyscale", lambda: self.apply_effect("greyscale"))
         m.addAction("Invert Colors", lambda: self.apply_effect("invert_colors"))
-        m.addAction("Sharpen", lambda: self.apply_effect("sharpen"))
+        m.addAction("Sharpen...", self._sharpen_effect)
         rot = m.addMenu("Rotate")
         rot.addAction("90\u00b0 Clockwise", lambda: self.apply_effect("rotate", angle=90))
         rot.addAction("90\u00b0 Counter-Clockwise", lambda: self.apply_effect("rotate", angle=-90))
@@ -2315,6 +2373,13 @@ class EditorWidget(QWidget):
         ang, ok = QInputDialog.getDouble(self, "Rotate", "Angle in degrees (clockwise):", 45.0, -360.0, 360.0, 1)
         if ok:
             self.apply_effect("rotate", angle=ang)
+
+    def _sharpen_effect(self):
+        if not self.scene:
+            return
+        d = SharpenDialog(self)
+        if qt_exec(d) == QDialog.DialogCode.Accepted:
+            self.apply_effect("sharpen", percent=d.strength(), radius=d.radius())
 
     def _opacity_effect(self):
         pct, ok = QInputDialog.getInt(self, "Opacity", "Opacity (0 - 100%):", 60, 0, 100)

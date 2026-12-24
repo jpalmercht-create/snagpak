@@ -454,12 +454,33 @@ def invert_colors(img: QImage) -> tuple[QImage, QPoint]:
     return pil_to_qimage(Image.merge("RGBA", (ir, ig, ib, a))), QPoint(0, 0)
 
 
-def sharpen(img: QImage, factor: float = 2.0) -> tuple[QImage, QPoint]:
+def sharpen(img: QImage, factor: float | None = None, *, percent: int | None = None,
+            radius: float = 2.0, threshold: int = 3) -> tuple[QImage, QPoint]:
+    """Unsharp Mask sharpening of the RGB channels; the alpha channel is preserved.
+
+    *percent* is the sharpening strength (Unsharp Mask amount, default 150%),
+    *radius* the blur radius in pixels (default 2.0) and *threshold* the minimum
+    tonal difference that is sharpened (default 3).
+
+    Backward compatibility: the old API was ``sharpen(img, factor=2.0)`` using
+    Pillow's ImageEnhance.Sharpness. If *factor* is given (positionally or by
+    keyword) and *percent* is not given, it is mapped to
+    ``percent = round((factor - 1.0) * 150)`` so the legacy default 2.0 gives
+    the new default 150% (factor 1.0 = no change).
+    """
+    if percent is None:
+        pct = 150.0 if factor is None else (float(factor) - 1.0) * 150.0
+    else:
+        pct = float(percent)
+    pct = max(0.0, pct)
+    rad = max(0.1, float(radius))
+    thr = max(0, int(threshold))
     pil = qimage_to_pil(img)
     r, g, b, a = pil.split()
     rgb = Image.merge("RGB", (r, g, b))
-    sharp = ImageEnhance.Sharpness(rgb).enhance(factor)
-    sr, sg, sb = sharp.split()
+    if pct > 0:
+        rgb = rgb.filter(ImageFilter.UnsharpMask(radius=rad, percent=int(round(pct)), threshold=thr))
+    sr, sg, sb = rgb.split()
     return pil_to_qimage(Image.merge("RGBA", (sr, sg, sb, a))), QPoint(0, 0)
 
 
