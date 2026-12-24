@@ -90,6 +90,15 @@ def test_ipc_server_receives_forwarded_command(qapp, tmp_path):
     try:
         assert ipc.send_to_running_instance(ipc.encode_message("region", 2, False), name)
         pump(qapp, 0.5)
+        if sys.platform == "win32":
+            # Raw named-pipe client (bypasses QLocalSocket) to separate client vs server issues.
+            try:
+                with open(srv.server.fullServerName(), "wb", buffering=0) as pipe:
+                    pipe.write(ipc.encode_message("fullscreen", 0, False))
+                pump(qapp, 0.5)
+                print("IPC DIAG after raw pipe client:", got, srv._diag)
+            except OSError as exc:
+                print("IPC DIAG raw pipe client failed:", exc)
         if not got:
             print("IPC DIAG server error:", srv.server.errorString(), "listening:", srv.listening,
                   "clients:", len(srv._clients), "buffers:", srv._buffers, "poll active:", srv._poll.isActive(), "diag:", srv._diag,

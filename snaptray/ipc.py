@@ -160,7 +160,15 @@ class SingleInstanceServer(QObject):
 
     def _on_disconnected(self, sock: QLocalSocket):
         self._diag["disconnected"] += 1
-        buf = self._buffers.pop(id(sock), b"") + bytes(sock.readAll())
+        try:
+            avail = sock.bytesAvailable()
+        except RuntimeError:
+            avail = -1
+        raw = bytes(sock.readAll())
+        self._diag["disc_avail"] = avail
+        self._diag["disc_read"] = len(raw)
+        self._diag["disc_buf"] = len(self._buffers.get(id(sock), b""))
+        buf = self._buffers.pop(id(sock), b"") + raw
         for msg in decode_messages(buf):
             self.message_received.emit(msg)
         if sock in self._clients:
