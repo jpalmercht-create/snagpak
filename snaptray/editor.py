@@ -1,0 +1,1644 @@
+"""The editor: tool ribbon, properties bar, contextual tool options bar, canvas and capture tray."""
+from __future__ import annotations
+
+import os
+
+from PyQt6.QtCore import QEvent, QSize, Qt, QTimer, pyqtSignal
+from PyQt6.QtGui import QAction, QActionGroup, QColor, QIcon, QImage, QKeySequence, QPixmap
+from PyQt6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QColorDialog, QComboBox, QSlider,
+                             QDialog, QDialogButtonBox, QDoubleSpinBox, QFileDialog, QFontComboBox,
+                             QFormLayout, QFrame, QGridLayout, QGroupBox, QHBoxLayout, QInputDialog,
+                             QLabel, QLineEdit, QListView, QListWidget, QListWidgetItem, QMenu, QPushButton,
+                             QRadioButton, QSpinBox, QStackedWidget, QToolBar, QToolButton,
+                             QVBoxLayout, QWidget)
+
+from . import effects
+from .canvas import CanvasScene, CanvasView, copy_image_to_clipboard
+from .hover_box import (BLUR_LABELS, CALLOUT_STYLE_LABELS, CAP_LABELS, STEP_SHAPE_LABELS,
+                        TEXTURE_LABELS, ColorSwatchButton)
+from .icons import icon
+from .items import BlurItem, ImageItem, TextItem, color_to_str
+from . import stamps
+from .insert_dialog import StampLibraryDialog
+
+TOOL_SPECS = [
+    ("select", "Select", "V"),
+    ("draw", "Draw", "P"),
+    ("erase", "Erase", "K"),
+    ("arrow", "Arrow", "A"),
+    ("line", "Line", "L"),
+    ("rect", "Shape", "R"),
+    ("ellipse", "Ellipse", "E"),
+    ("callout", "Callout", "C"),
+    ("text", "Text", "T"),
+    ("highlight", "Highlight", "H"),
+    ("blur", "Blur", "B"),
+    ("step", "Step", "N"),
+    ("fill", "Fill", "G"),
+    ("cutout", "Cut Out", "X"),
+    ("insert", "Insert", "I"),
+]
+
+
+def load_image_with_alpha(path: str) -> QImage | None:
+    """Load PNG / SVG / WebP / JPG etc. preserving transparency (SVG rendered at 512px)."""
+    p = str(path)
+    if p.lower().endswith(".svg"):
+        try:
+            from PyQt6.QtSvg import QSvgRenderer
+        except ImportError:
+            return None
+        r = QSvgRenderer(p)
+        if not r.isValid():
+            return None
+        sz = r.defaultSize()
+        w, h = max(1, sz.width()), max(1, sz.height())
+        k = 512.0 / max(w, h)
+        img = QImage(max(1, int(round(w * k))), max(1, int(round(h * k))), QImage.Format.Format_ARGB32)
+        img.fill(Qt.GlobalColor.transparent)
+        from PyQt6.QtGui import QPainter
+        pt = QPainter(img)
+        r.render(pt)
+        pt.end()
+        return img
+    img = QImage(p)
+    if img.isNull():
+        try:
+            from PIL import Image as PILImage
+            import io
+            pim = PILImage.open(p).convert("RGBA")
+            buf = io.BytesIO()
+            pim.save(buf, "PNG")
+            img = QImage()
+            img.loadFromData(buf.getvalue(), "PNG")
+        except Exception:
+            return None
+    if img.isNull():
+        return None
+    return effects.to_argb(img)
+
+
+class CanvasSizeDialog(QDialog):
+    """Exact size or directional padding, 9-point anchor and fill colour (Transparent default)."""
+
+    def __init__(self, w: int, h: int, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Canvas Size")
+        self.w0, self.h0 = w, h
+        self.fill = QColor(0, 0, 0, 0)
+        lay = QVBoxLayout(self)
+        size = QGroupBox("Size (pixels)")
+        sf = QFormLayout(size)
+        self.width_spin = QSpinBox(); self.width_spin.setRange(1, 20000); self.width_spin.setValue(w)
+        self.height_spin = QSpinBox(); self.height_spin.setRange(1, 20000); self.height_spin.setValue(h)
+        sf.addRow("Width", self.width_spin)
+        sf.addRow("Height", self.height_spin)
+        lay.addWidget(size)
+        pad = QGroupBox("Or add padding (negative trims)")
+        pf = QGridLayout(pad)
+        self.pads = {}
+        for i, side in enumerate(("left", "top", "right", "bottom")):
+            s = QSpinBox(); s.setRange(-10000, 10000)
+            s.valueChanged.connect(self._pad_changed)
+            self.pads[side] = s
+            pf.addWidget(QLabel(side.title()), i // 2, (i % 2) * 2)
+            pf.addWidget(s, i // 2, (i % 2) * 2 + 1)
+        lay.addWidget(pad)
+        anc = QGroupBox("Anchor")
+        ag = QGridLayout(anc)
+        self.anchor_group = QButtonGroup(self)
+        for r in range(3):
+            for c in range(3):
+                b = QRadioButton()
+                self.anchor_group.addButton(b, r * 3 + c)
+                ag.addWidget(b, r, c, Qt.AlignmentFlag.AlignCenter)
+        self.anchor_group.button(4).setChecked(True)
+        lay.addWidget(anc)
+        row = QHBoxLayout()
+        row.addWidget(QLabel("Fill"))
+        self.fill_combo = QComboBox()
+        self.fill_combo.addItems(["Transparent", "White", "Black", "Custom..."])
+        self.fill_combo.currentIndexChanged.connect(self._fill_changed)
+        row.addWidget(self.fill_combo)
+        lay.addLayout(row)
+        bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        lay.addWidget(bb)
+
+    def _pad_changed(self):
+        p = {k: s.value() for k, s in self.pads.items()}
+        self.width_spin.setValue(self.w0 + p["left"] + p["right"])
+        self.height_spin.setValue(self.h0 + p["top"] + p["bottom"])
+
+    def _fill_changed(self, i):
+        if i == 0:
+            self.fill = QColor(0, 0, 0, 0)
+        elif i == 1:
+            self.fill = QColor("white")
+        elif i == 2:
+            self.fill = QColor("black")
+        else:
+            c = QColorDialog.getColor(self.fill, self, "Canvas fill",
+                                      QColorDialog.ColorDialogOption.ShowAlphaChannel)
+            if c.isValid():
+                self.fill = c
+
+    def uses_padding(self) -> bool:
+        return any(s.value() for s in self.pads.values())
+
+    def anchor(self) -> tuple[float, float]:
+        i = self.anchor_group.checkedId()
+        return ((i % 3) / 2.0, (i // 3) / 2.0)
+
+    def apply_to(self, scene: CanvasScene):
+        if self.uses_padding():
+            p = {k: s.value() for k, s in self.pads.items()}
+            return scene.pad_canvas(p["left"], p["top"], p["right"], p["bottom"], self.fill)
+        return scene.resize_canvas(self.width_spin.value(), self.height_spin.value(), self.anchor(), self.fill)
+
+
+class CaptureTray(QListWidget):
+    """Bottom strip of recent capture thumbnails."""
+
+    capture_activated = pyqtSignal(int)
+    action_requested = pyqtSignal(str, int)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setViewMode(QListView.ViewMode.IconMode)
+        self.setFlow(QListView.Flow.LeftToRight)
+        self.setWrapping(False)
+        self.setIconSize(QSize(120, 72))
+        self.setGridSize(QSize(140, 104))
+        self.setFixedHeight(122)
+        self.setMovement(QListView.Movement.Static)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setUniformItemSizes(True)
+        self.setTextElideMode(Qt.TextElideMode.ElideRight)
+        self.setObjectName("CaptureTray")
+        self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.customContextMenuRequested.connect(self._menu)
+        self.itemClicked.connect(lambda it: self.capture_activated.emit(it.data(Qt.ItemDataRole.UserRole)))
+
+        # Hover "x" delete button (top-right of the hovered thumbnail)
+        self.setMouseTracking(True)
+        self.viewport().setMouseTracking(True)
+        self._hover_delete_cid: int | None = None
+        self.delete_button = QToolButton(self.viewport())
+        self.delete_button.setObjectName("TrayDeleteButton")
+        self.delete_button.setText("\u00d7")
+        self.delete_button.setToolTip("Delete capture")
+        self.delete_button.setFixedSize(18, 18)
+        self.delete_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.delete_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.delete_button.setStyleSheet(
+            "QToolButton#TrayDeleteButton { background: rgba(40,40,40,215); color: white;"
+            " border: 1px solid rgba(255,255,255,200); border-radius: 9px;"
+            " font-weight: bold; font-size: 13px; padding: 0px; }"
+            "QToolButton#TrayDeleteButton:hover { background: #d93025; border-color: white; }"
+        )
+        self.delete_button.clicked.connect(self._on_hover_delete_clicked)
+        self.delete_button.hide()
+        self.viewport().installEventFilter(self)
+        self.horizontalScrollBar().valueChanged.connect(lambda _v: self._hide_hover_delete())
+        self.verticalScrollBar().valueChanged.connect(lambda _v: self._hide_hover_delete())
+
+    # ---------------------------------------------------------- hover delete button
+    def _hide_hover_delete(self):
+        self._hover_delete_cid = None
+        self.delete_button.hide()
+
+    def _show_hover_delete_for(self, item):
+        if item is None:
+            self._hide_hover_delete()
+            return
+        cid = item.data(Qt.ItemDataRole.UserRole)
+        r = self.visualItemRect(item)
+        if cid is None or not r.isValid():
+            self._hide_hover_delete()
+            return
+        b = self.delete_button
+        x = min(r.right() - b.width() - 3, self.viewport().width() - b.width() - 1)
+        y = max(1, r.top() + 3)
+        b.move(int(x), int(y))
+        self._hover_delete_cid = int(cid)
+        b.show()
+        b.raise_()
+
+    def _update_hover_delete(self, pos):
+        self._show_hover_delete_for(self.itemAt(pos))
+
+    def _on_hover_delete_clicked(self):
+        cid = self._hover_delete_cid
+        self._hide_hover_delete()
+        if cid is not None:
+            # Same flow as right-click > Delete (asks for confirmation).
+            self.action_requested.emit("delete", int(cid))
+
+    def eventFilter(self, obj, ev):
+        if obj is self.viewport():
+            t = ev.type()
+            if t == QEvent.Type.MouseMove:
+                self._update_hover_delete(ev.position().toPoint())
+            elif t in (QEvent.Type.Leave, QEvent.Type.Hide):
+                self._hide_hover_delete()
+            elif t in (QEvent.Type.Wheel, QEvent.Type.Resize):
+                self._hide_hover_delete()
+        return super().eventFilter(obj, ev)
+
+    def leaveEvent(self, e):
+        self._hide_hover_delete()
+        super().leaveEvent(e)
+
+    def populate(self, rows: list[dict], thumbs: dict, active: int | None):
+        self._hide_hover_delete()
+        self.blockSignals(True)
+        self.clear()
+        for r in rows:
+            it = QListWidgetItem(QIcon(QPixmap.fromImage(thumbs[r["id"]])), r["title"])
+            it.setData(Qt.ItemDataRole.UserRole, r["id"])
+            it.setToolTip(f"{r['title']}\n{r['created_at']}\nTags: {', '.join(r['tags']) or '-'}")
+            self.addItem(it)
+            if r["id"] == active:
+                it.setSelected(True)
+                self.setCurrentItem(it)
+        self.blockSignals(False)
+
+    def _menu(self, pos):
+        it = self.itemAt(pos)
+        if it is None:
+            return
+        cid = it.data(Qt.ItemDataRole.UserRole)
+        m = QMenu(self)
+        for key, label in (("rename", "Rename..."), ("tag", "Add Tag..."), ("folder", "Move to Folder..."),
+                           ("copy", "Copy to Clipboard"), ("export", "Export..."), ("delete", "Delete")):
+            m.addAction(label, lambda k=key: self.action_requested.emit(k, cid))
+        m.exec(self.mapToGlobal(pos))
+
+
+def _toggle_btn(text: str, checked: bool = False) -> QPushButton:
+    b = QPushButton(text)
+    b.setCheckable(True)
+    b.setChecked(checked)
+    b.setStyleSheet(
+        "QPushButton { padding: 3px 10px; border: 1px solid #b0b8c1; border-radius: 4px; background: white; }"
+        "QPushButton:checked { background: #1a73e8; color: white; border-color: #1557b0; font-weight: bold; }"
+    )
+    return b
+
+
+class EditorWidget(QWidget):
+    """Annotation editor surface with Draw (Float/Flat), Erase, Cut Out (H/V),
+    Fill, hover edit popup, simultaneous inline text editing and retained settings."""
+
+    document_saved = pyqtSignal(int)
+    status = pyqtSignal(str)
+
+    def __init__(self, library, settings, parent=None):
+        super().__init__(parent)
+        self.library = library
+        self.settings = settings
+        self.scenes: dict[int, CanvasScene] = {}
+        self.current_id: int | None = None
+        self.scene: CanvasScene | None = None
+        self._autosave = QTimer(self)
+        self._autosave.setSingleShot(True)
+        self._autosave.setInterval(1200)
+        self._autosave.timeout.connect(self.save_current)
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+        self.ribbon = QToolBar("Tools")
+        self.ribbon.setObjectName("Ribbon")
+        self.ribbon.setIconSize(QSize(20, 20))
+        self.ribbon.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
+        self.props = QToolBar("Properties")
+        self.props.setObjectName("PropsBar")
+        self.props.setIconSize(QSize(18, 18))
+        self.props.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
+
+        self.context_frame = QFrame()
+        self.context_frame.setObjectName("ContextFrame")
+        self.context_frame.setStyleSheet("QFrame#ContextFrame { background: #f7f9fb; border-bottom: 1px solid #d0d7de; }")
+        cfl = QHBoxLayout(self.context_frame)
+        cfl.setContentsMargins(8, 3, 8, 3)
+        self.context_stack = QStackedWidget()
+        cfl.addWidget(self.context_stack)
+
+        lay.addWidget(self.ribbon)
+        lay.addWidget(self.props)
+        lay.addWidget(self.context_frame)
+        self.view = CanvasView()
+        lay.addWidget(self.view, 1)
+        self.tray = CaptureTray()
+        lay.addWidget(self.tray)
+        self._build_ribbon()
+        self._build_props()
+        self._build_context_pages()
+        self.view.zoom_changed.connect(lambda z: self.zoom_label.setText(f"{z * 100:.0f}%"))
+        self.tray.capture_activated.connect(self.open_capture)
+        self._sync_enabled()
+
+    # ---------------------------------------------------------------- UI
+    def _build_ribbon(self):
+        self.tool_actions: dict[str, QAction] = {}
+        grp = QActionGroup(self)
+        grp.setExclusive(True)
+        for key, label, sc in TOOL_SPECS:
+            a = QAction(icon(key), label, self)
+            a.setCheckable(True)
+            a.setShortcut(QKeySequence(sc))
+            a.setToolTip(f"{label} ({sc})")
+            a.triggered.connect(lambda _c=False, k=key: self.set_tool(k))
+            grp.addAction(a)
+            self.ribbon.addAction(a)
+            self.tool_actions[key] = a
+            if key in ("select", "erase", "step"):
+                self.ribbon.addSeparator()
+        self.tool_actions["select"].setChecked(True)
+        self.act_canvas = QAction(icon("canvas"), "Canvas", self)
+        self.act_canvas.setToolTip("Canvas Size... (or drag the white handles on the canvas border)")
+        self.act_canvas.triggered.connect(self.canvas_size_dialog)
+        self.ribbon.addAction(self.act_canvas)
+
+        eff = QToolButton()
+        eff.setText("Effects")
+        eff.setIcon(icon("effects"))
+        eff.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
+        eff.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        m = QMenu(eff)
+        m.addAction("Drop Shadow", lambda: self.apply_effect("drop_shadow"))
+        m.addAction("Border", lambda: self.apply_effect("border"))
+        m.addAction("Torn Edge", lambda: self.apply_effect("torn_edge"))
+        m.addSeparator()
+        cf = m.addMenu("Color Filters")
+        cf.addAction("Warm / Sepia", lambda: self.apply_effect("color_filter", preset="warm"))
+        cf.addAction("Cool", lambda: self.apply_effect("color_filter", preset="cool"))
+        cf.addAction("Vivid", lambda: self.apply_effect("color_filter", preset="vivid"))
+        cf.addAction("Vintage", lambda: self.apply_effect("color_filter", preset="vintage"))
+        cf.addAction("Color Tint...", self._tint_effect)
+        cf.addAction("Brightness / Contrast...", self._bc_effect)
+        m.addAction("Greyscale", lambda: self.apply_effect("greyscale"))
+        m.addAction("Invert Colors", lambda: self.apply_effect("invert_colors"))
+        m.addAction("Sharpen", lambda: self.apply_effect("sharpen"))
+        rot = m.addMenu("Rotate")
+        rot.addAction("90\u00b0 Clockwise", lambda: self.apply_effect("rotate", angle=90))
+        rot.addAction("90\u00b0 Counter-Clockwise", lambda: self.apply_effect("rotate", angle=-90))
+        rot.addAction("180\u00b0", lambda: self.apply_effect("rotate", angle=180))
+        rot.addAction("Custom Angle...", self._rotate_custom)
+        m.addAction("Opacity...", self._opacity_effect)
+        eff.setMenu(m)
+        self.effects_button = eff
+        self.ribbon.addWidget(eff)
+
+    def _label(self, t):
+        l = QLabel(t)
+        l.setContentsMargins(6, 0, 2, 0)
+        return l
+
+    def _build_props(self):
+        s = self.settings
+        p = self.props
+        self.act_reset_steps = p.addAction(icon("step"), "Reset step counter", self.reset_steps)
+        p.addSeparator()
+        self.act_raise = p.addAction(icon("raise"), "Bring to front", lambda: self.scene and self.scene.raise_selected())
+        self.act_lower = p.addAction(icon("lower"), "Send to back", lambda: self.scene and self.scene.lower_selected())
+        self.act_delete = p.addAction(icon("delete"), "Delete selected (Del)", lambda: self.scene and self.scene.delete_selected())
+        p.addSeparator()
+        self.act_flatten_sel = p.addAction(icon("flatten"), "Flatten Selected", self.flatten_selected)
+        self.act_flatten_all = p.addAction(icon("flatten"), "Flatten All", self.flatten_all)
+        for a in (self.act_flatten_sel, self.act_flatten_all):
+            w = p.widgetForAction(a)
+            w.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        p.addSeparator()
+        self.act_undo = p.addAction(icon("undo"), "Undo (Ctrl+Z)", self.undo)
+        self.act_undo.setShortcut(QKeySequence.StandardKey.Undo)
+        self.act_redo = p.addAction(icon("redo"), "Redo (Ctrl+Shift+Z)", self.redo)
+        self.act_redo.setShortcut(QKeySequence.StandardKey.Redo)
+        p.addSeparator()
+        p.addAction(icon("zoom_out"), "Zoom out", lambda: self.view.zoom_by(1 / 1.25))
+        self.zoom_label = QLabel("100%")
+        self.zoom_label.setMinimumWidth(40)
+        self.zoom_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        p.addWidget(self.zoom_label)
+        p.addAction(icon("zoom_in"), "Zoom in", lambda: self.view.zoom_by(1.25))
+        p.addAction(icon("fit"), "Fit to window", self.view.fit)
+        p.addSeparator()
+        self.act_copy = p.addAction(icon("copy"), "Copy to clipboard (Ctrl+Shift+C)", self.copy_to_clipboard)
+        self.act_copy.setShortcut(QKeySequence("Ctrl+Shift+C"))
+        self.act_save = p.addAction(icon("save"), "Save / Export (Ctrl+S)", self.export_dialog)
+        self.act_save.setShortcut(QKeySequence.StandardKey.Save)
+
+    # ---------------------------------------------------------------- v3.2 contextual options bar
+    def _page(self, title: str):
+        w = QWidget()
+        lay = QHBoxLayout(w); lay.setContentsMargins(0, 0, 0, 0); lay.setSpacing(6)
+        lay.addWidget(QLabel(f"<b>{title}</b>"))
+        return w, lay
+
+    def _add_page(self, key: str, w: QWidget, lay):
+        lay.addStretch(1)
+        self._ctx_pages[key] = w
+        self.context_stack.addWidget(w)
+
+    def _combo(self, items, current, cb, tip=None):
+        c = QComboBox()
+        for k, lab in items:
+            c.addItem(lab, k)
+        c.setCurrentIndex(max(0, c.findData(current)))
+        c.currentIndexChanged.connect(lambda _i, cc=c: cb(cc.currentData()))
+        if tip:
+            c.setToolTip(tip)
+        return c
+
+    def _spin(self, lo, hi, val, cb, tip=None, decimals=0):
+        sp = QDoubleSpinBox()
+        sp.setRange(lo, hi); sp.setDecimals(decimals); sp.setValue(float(val))
+        sp.valueChanged.connect(lambda v: cb(float(v)))
+        if tip:
+            sp.setToolTip(tip)
+        return sp
+
+    def _fill_controls(self, lay, color, on_color, tip):
+        """Fill swatch + Transparent checkbox."""
+        btn = ColorSwatchButton(color, tip, allow_transparent=True)
+        cb = QCheckBox("Transparent")
+        cb.setChecked(QColor(color).alpha() == 0)
+        last = {"c": color if QColor(color).alpha() > 0 else "#FFFFFFFF"}
+        def changed(c: QColor):
+            if c.alpha() > 0:
+                last["c"] = color_to_str(c)
+            cb.blockSignals(True); cb.setChecked(c.alpha() == 0); cb.blockSignals(False)
+            on_color(color_to_str(c))
+        def toggled(on: bool):
+            col = "#00000000" if on else last["c"]
+            btn.set_color(QColor(col))
+            on_color(col)
+        btn.color_changed.connect(changed)
+        cb.toggled.connect(toggled)
+        lay.addWidget(btn); lay.addWidget(cb)
+        return btn, cb
+
+    def _set_opt(self, defaults: dict, kinds=(), props: dict | None = None):
+        """Update sticky defaults and, when matching items are selected, update them too."""
+        if self._ctx_syncing:
+            return
+        for k, v in defaults.items():
+            self._broadcast_default(k, v)
+        if self.scene is None:
+            return
+        items = [i for i in self.scene.selected_annotations() if not kinds or i.kind in kinds]
+        if items:
+            if props is None:
+                props = {}
+            self.scene.update_items(items, "Options", **props)
+
+    def _build_context_pages(self):
+        """Dedicated contextual options page for EVERY tool."""
+        s = self.settings
+        self._ctx_pages: dict[str, QWidget] = {}
+        self._ctx_syncing = False
+        LS = [("solid", "Solid"), ("dashed", "Dashed"), ("dotted", "Dotted")]
+        SHAPES = ("rect", "rounded_rect", "ellipse", "diamond", "triangle")
+
+        # ---- Select
+        w, l = self._page("Select")
+        l.addWidget(QLabel("Hover or click a floating object to select it and open its edit box; "
+                           "double-click a Callout, Step or Text to edit its text; drag empty canvas for a selection box."))
+        for text, fn in (("Flatten Selected", self.flatten_selected), ("Flatten All", self.flatten_all),
+                         ("Delete Selected", lambda: self.scene and self.scene.delete_selected())):
+            b = QPushButton(text); b.clicked.connect(lambda _c=False, f=fn: f())
+            l.addWidget(b)
+        self._add_page("select", w, l)
+
+        # ---- Draw
+        w, l = self._page("Draw Mode:")
+        self.draw_mode_grp = QButtonGroup(self); self.draw_mode_grp.setExclusive(True)
+        self.draw_float_btn = _toggle_btn("Float Draw (Editable)", s.draw_mode == "float")
+        self.draw_flat_btn = _toggle_btn("Flat Draw (Paint)", s.draw_mode == "flat")
+        for b in (self.draw_float_btn, self.draw_flat_btn):
+            self.draw_mode_grp.addButton(b); l.addWidget(b)
+        self.draw_float_btn.toggled.connect(lambda c: c and self._set_opt({"draw_mode": "float"}))
+        self.draw_flat_btn.toggled.connect(lambda c: c and self._set_opt({"draw_mode": "flat"}))
+        l.addWidget(QLabel("Color"))
+        self.draw_color_btn = ColorSwatchButton(s.draw_color, "Draw color")
+        self.draw_color_btn.color_changed.connect(
+            lambda c: self._set_opt({"draw_color": color_to_str(c)}, ("freehand",), {"stroke": color_to_str(c)}))
+        l.addWidget(self.draw_color_btn)
+        l.addWidget(QLabel("Thickness"))
+        self.draw_width_spin = self._spin(1, 50, s.draw_width, lambda v: self._set_opt(
+            {"draw_width": v}, ("freehand",), {"width": v}))
+        l.addWidget(self.draw_width_spin)
+        l.addWidget(QLabel("Texture"))
+        self.draw_texture_combo = self._combo(TEXTURE_LABELS, s.draw_texture, lambda v: self._set_opt(
+            {"draw_texture": v}, ("freehand",), {"texture": v}))
+        l.addWidget(self.draw_texture_combo)
+        self.draw_shadow_cb = QCheckBox("Shadow"); self.draw_shadow_cb.setChecked(s.draw_shadow)
+        self.draw_shadow_cb.toggled.connect(lambda v: self._set_opt(
+            {"draw_shadow": bool(v)}, ("freehand",), {"shadow": bool(v)}))
+        l.addWidget(self.draw_shadow_cb)
+        self._add_page("draw", w, l)
+
+        # ---- Erase
+        w, l = self._page("Eraser Shape:")
+        self.erase_shape_grp = QButtonGroup(self); self.erase_shape_grp.setExclusive(True)
+        self.erase_circle_btn = _toggle_btn("Circle", s.erase_shape == "circle")
+        self.erase_square_btn = _toggle_btn("Square", s.erase_shape == "square")
+        for b in (self.erase_circle_btn, self.erase_square_btn):
+            self.erase_shape_grp.addButton(b); l.addWidget(b)
+        self.erase_circle_btn.toggled.connect(lambda c: c and self._set_opt({"erase_shape": "circle"}))
+        self.erase_square_btn.toggled.connect(lambda c: c and self._set_opt({"erase_shape": "square"}))
+        l.addWidget(QLabel("Thickness"))
+        self.erase_width_spin = self._spin(2, 120, s.erase_width, lambda v: self._set_opt({"erase_width": v}))
+        l.addWidget(self.erase_width_spin)
+        self.erase_trans_cb = QCheckBox("Transparent")
+        self.erase_trans_cb.setChecked(QColor(s.erase_color).alpha() == 0)
+        self.erase_color_btn = ColorSwatchButton(s.erase_color, "Eraser color (or check Transparent)", allow_transparent=True)
+        def on_erase_color(c: QColor):
+            self.erase_trans_cb.blockSignals(True)
+            self.erase_trans_cb.setChecked(c.alpha() == 0)
+            self.erase_trans_cb.blockSignals(False)
+            self._set_opt({"erase_color": color_to_str(c)})
+        def on_erase_trans(checked: bool):
+            col = "#00000000" if checked else "#FFFFFFFF"
+            self.erase_color_btn.set_color(QColor(col))
+            self._set_opt({"erase_color": col})
+        self.erase_color_btn.color_changed.connect(on_erase_color)
+        self.erase_trans_cb.toggled.connect(on_erase_trans)
+        l.addWidget(self.erase_trans_cb)
+        l.addWidget(QLabel("Color"))
+        l.addWidget(self.erase_color_btn)
+        l.addWidget(QLabel("<i>(Erases flattened image only)</i>"))
+        self._add_page("erase", w, l)
+
+        # ---- Arrow
+        w, l = self._page("Arrow")
+        l.addWidget(QLabel("Color"))
+        self.arrow_color_btn = ColorSwatchButton(s.arrow_color, "Arrow color")
+        self.arrow_color_btn.color_changed.connect(
+            lambda c: self._set_opt({"arrow_color": color_to_str(c)}, ("arrow",), {"stroke": color_to_str(c)}))
+        l.addWidget(self.arrow_color_btn)
+        l.addWidget(QLabel("Thickness"))
+        self.arrow_width_spin = self._spin(1, 30, s.arrow_width, lambda v: self._set_opt(
+            {"arrow_width": v}, ("arrow",), {"width": v}))
+        l.addWidget(self.arrow_width_spin)
+        l.addWidget(QLabel("Line"))
+        self.arrow_line_combo = self._combo(LS, s.arrow_line_style, lambda v: self._set_opt(
+            {"arrow_line_style": v}, ("arrow",), {"line_style": v}))
+        l.addWidget(self.arrow_line_combo)
+        l.addWidget(QLabel("Start Cap"))
+        self.arrow_start_combo = self._combo(CAP_LABELS, s.arrow_start_cap, lambda v: self._set_opt(
+            {"arrow_start_cap": v}, ("arrow",), {"start_cap": v}))
+        l.addWidget(self.arrow_start_combo)
+        l.addWidget(QLabel("End Cap"))
+        self.arrow_end_combo = self._combo(CAP_LABELS, s.arrow_end_cap, lambda v: self._set_opt(
+            {"arrow_end_cap": v}, ("arrow",), {"end_cap": v}))
+        l.addWidget(self.arrow_end_combo)
+        self.arrow_curved_btn = _toggle_btn("Curved", s.arrow_curved)
+        self.arrow_curved_btn.toggled.connect(self._arrow_curved_toggled)
+        l.addWidget(self.arrow_curved_btn)
+        self.arrow_shadow_cb = QCheckBox("Shadow"); self.arrow_shadow_cb.setChecked(s.arrow_shadow)
+        self.arrow_shadow_cb.toggled.connect(lambda v: self._set_opt(
+            {"arrow_shadow": bool(v)}, ("arrow",), {"shadow": bool(v)}))
+        l.addWidget(self.arrow_shadow_cb)
+        self._add_page("arrow", w, l)
+
+        # ---- Line
+        w, l = self._page("Line")
+        l.addWidget(QLabel("Color"))
+        self.line_color_btn = ColorSwatchButton(s.line_color, "Line color")
+        self.line_color_btn.color_changed.connect(
+            lambda c: self._set_opt({"line_color": color_to_str(c)}, ("line",), {"stroke": color_to_str(c)}))
+        l.addWidget(self.line_color_btn)
+        l.addWidget(QLabel("Thickness"))
+        self.line_width_spin = self._spin(1, 30, s.line_width, lambda v: self._set_opt(
+            {"line_width": v}, ("line",), {"width": v}))
+        l.addWidget(self.line_width_spin)
+        l.addWidget(QLabel("Line Style"))
+        self.line_style_combo = self._combo(LS, s.line_style, lambda v: self._set_opt(
+            {"line_style": v}, ("line",), {"line_style": v}))
+        l.addWidget(self.line_style_combo)
+        self.line_shadow_cb = QCheckBox("Shadow"); self.line_shadow_cb.setChecked(s.line_shadow)
+        self.line_shadow_cb.toggled.connect(lambda v: self._set_opt(
+            {"line_shadow": bool(v)}, ("line",), {"shadow": bool(v)}))
+        l.addWidget(self.line_shadow_cb)
+        self._add_page("line", w, l)
+
+        # ---- Shape & Ellipse (shared controls, separate pages)
+        def shape_border_color(c):
+            self._set_opt({"shape_stroke": color_to_str(c)}, SHAPES, {"stroke": color_to_str(c)})
+        def shape_fill(v):
+            self._set_opt({"shape_fill": v}, SHAPES, {"fill": v})
+        def shape_width(v):
+            self._set_opt({"shape_width": v}, SHAPES, {"width": v})
+        def shape_ls(v):
+            self._set_opt({"shape_line_style": v}, SHAPES, {"line_style": v})
+        def shape_shadow(v):
+            self._set_opt({"shape_shadow": bool(v)}, SHAPES, {"shadow": bool(v)})
+
+        w, l = self._page("Shape")
+        l.addWidget(QLabel("Kind"))
+        self.shape_kind_combo = self._combo([("rect", "Rectangle"), ("rounded_rect", "Rounded Rect"),
+                                             ("diamond", "Diamond"), ("triangle", "Triangle")],
+                                            s.shape_kind if s.shape_kind != "ellipse" else "rect",
+                                            self._shape_kind_changed)
+        l.addWidget(self.shape_kind_combo)
+        l.addWidget(QLabel("Border Color"))
+        self.shape_border_btn = ColorSwatchButton(s.shape_stroke, "Shape border color")
+        self.shape_border_btn.color_changed.connect(shape_border_color)
+        l.addWidget(self.shape_border_btn)
+        l.addWidget(QLabel("Fill"))
+        self.shape_fill_btn, self.shape_trans_cb = self._fill_controls(l, s.shape_fill, shape_fill, "Shape fill color")
+        l.addWidget(QLabel("Thickness"))
+        self.shape_width_spin = self._spin(0, 30, s.shape_width, shape_width)
+        l.addWidget(self.shape_width_spin)
+        l.addWidget(QLabel("Border Style"))
+        self.shape_border_style = self._combo(LS, s.shape_line_style, shape_ls, "Solid / Dashed / Dotted border")
+        l.addWidget(self.shape_border_style)
+        self.shape_shadow_cb = QCheckBox("Shadow"); self.shape_shadow_cb.setChecked(s.shape_shadow)
+        self.shape_shadow_cb.toggled.connect(shape_shadow)
+        l.addWidget(self.shape_shadow_cb)
+        self._add_page("rect", w, l)
+
+        w, l = self._page("Ellipse")
+        l.addWidget(QLabel("Border Color"))
+        self.ellipse_border_btn = ColorSwatchButton(s.shape_stroke, "Ellipse border color")
+        self.ellipse_border_btn.color_changed.connect(shape_border_color)
+        l.addWidget(self.ellipse_border_btn)
+        l.addWidget(QLabel("Fill"))
+        self.ellipse_fill_btn, self.ellipse_trans_cb = self._fill_controls(l, s.shape_fill, shape_fill, "Ellipse fill color")
+        l.addWidget(QLabel("Thickness"))
+        self.ellipse_width_spin = self._spin(0, 30, s.shape_width, shape_width)
+        l.addWidget(self.ellipse_width_spin)
+        l.addWidget(QLabel("Border Style"))
+        self.ellipse_border_style = self._combo(LS, s.shape_line_style, shape_ls, "Solid / Dashed / Dotted border")
+        l.addWidget(self.ellipse_border_style)
+        self.ellipse_shadow_cb = QCheckBox("Shadow"); self.ellipse_shadow_cb.setChecked(s.shape_shadow)
+        self.ellipse_shadow_cb.toggled.connect(shape_shadow)
+        l.addWidget(self.ellipse_shadow_cb)
+        self._add_page("ellipse", w, l)
+
+        # ---- Callout
+        w, l = self._page("Callout")
+        l.addWidget(QLabel("Style"))
+        self.callout_style_combo = self._combo(CALLOUT_STYLE_LABELS, s.callout_style, lambda v: self._set_opt(
+            {"callout_style": v}, ("callout",), {"callout_style": v}))
+        l.addWidget(self.callout_style_combo)
+        l.addWidget(QLabel("Border"))
+        self.callout_border_btn = ColorSwatchButton(s.callout_stroke, "Callout border color")
+        self.callout_border_btn.color_changed.connect(
+            lambda c: self._set_opt({"callout_stroke": color_to_str(c)}, ("callout",), {"stroke": color_to_str(c)}))
+        l.addWidget(self.callout_border_btn)
+        l.addWidget(QLabel("Fill"))
+        self.callout_fill_btn, self.callout_trans_cb = self._fill_controls(
+            l, s.callout_fill, lambda v: self._set_opt({"callout_fill": v}, ("callout",), {"fill": v}), "Callout fill color")
+        l.addWidget(QLabel("Thickness"))
+        self.callout_width_spin = self._spin(0, 24, s.callout_width, lambda v: self._set_opt(
+            {"callout_width": v}, ("callout",), {"width": v}))
+        l.addWidget(self.callout_width_spin)
+        self.callout_shadow_cb = QCheckBox("Shadow"); self.callout_shadow_cb.setChecked(s.callout_shadow)
+        self.callout_shadow_cb.toggled.connect(lambda v: self._set_opt(
+            {"callout_shadow": bool(v)}, ("callout",), {"shadow": bool(v)}))
+        l.addWidget(self.callout_shadow_cb)
+        l.addWidget(QLabel("Size W"))
+        self.callout_w_spin = self._spin(20, 5000, s.callout_w, lambda v: self._callout_size(w=v))
+        l.addWidget(self.callout_w_spin)
+        l.addWidget(QLabel("H"))
+        self.callout_h_spin = self._spin(20, 5000, s.callout_h, lambda v: self._callout_size(h=v))
+        l.addWidget(self.callout_h_spin)
+        l.addWidget(QLabel("Font"))
+        self.callout_font_combo = QFontComboBox(); self.callout_font_combo.setMaximumWidth(140)
+        self.callout_font_combo.setCurrentText(s.callout_font_family)
+        self.callout_font_combo.currentTextChanged.connect(lambda v: self._set_opt(
+            {"callout_font_family": v}, ("callout",), {"font_family": v}))
+        l.addWidget(self.callout_font_combo)
+        self.callout_font_spin = self._spin(8, 120, s.callout_font_size, lambda v: self._set_opt(
+            {"callout_font_size": int(v)}, ("callout",), {"font_size": int(v)}), "Default text size")
+        l.addWidget(self.callout_font_spin)
+        self.callout_text_btn = ColorSwatchButton(s.callout_text_color, "Default callout text color")
+        self.callout_text_btn.color_changed.connect(
+            lambda c: self._set_opt({"callout_text_color": color_to_str(c)}, ("callout",), {"text_color": color_to_str(c)}))
+        l.addWidget(self.callout_text_btn)
+        self._add_page("callout", w, l)
+
+        # ---- Text
+        w, l = self._page("Text")
+        self.font_combo = QFontComboBox(); self.font_combo.setMaximumWidth(150); self.font_combo.setCurrentText(s.font_family)
+        self.font_combo.currentTextChanged.connect(lambda v: self._set_opt({"font_family": v}, ("text",), {"font_family": v}))
+        l.addWidget(self.font_combo)
+        self.font_spin = self._spin(6, 200, s.font_size, lambda v: self._set_opt(
+            {"font_size": int(v)}, ("text",), {"font_size": int(v)}), "Font size")
+        l.addWidget(self.font_spin)
+        l.addWidget(QLabel("Color"))
+        self.text_color_btn = ColorSwatchButton(s.text_color, "Text color")
+        self.text_color_btn.color_changed.connect(
+            lambda c: self._set_opt({"text_color": color_to_str(c)}, ("text",), {"text_color": color_to_str(c)}))
+        l.addWidget(self.text_color_btn)
+        self.text_bold_btn = _toggle_btn("B", s.text_bold)
+        self.text_bold_btn.toggled.connect(lambda v: self._set_opt({"text_bold": bool(v)}, ("text",), {"bold": bool(v)}))
+        l.addWidget(self.text_bold_btn)
+        self.text_italic_btn = _toggle_btn("I", s.text_italic)
+        self.text_italic_btn.toggled.connect(lambda v: self._set_opt({"text_italic": bool(v)}, ("text",), {"italic": bool(v)}))
+        l.addWidget(self.text_italic_btn)
+        self.text_under_btn = _toggle_btn("U", s.text_underline)
+        self.text_under_btn.toggled.connect(lambda v: self._set_opt({"text_underline": bool(v)}, ("text",), {"underline": bool(v)}))
+        l.addWidget(self.text_under_btn)
+        self.text_outline_cb = QCheckBox("Outline"); self.text_outline_cb.setChecked(s.text_outline_enabled)
+        self.text_outline_cb.toggled.connect(lambda v: self._set_opt(
+            {"text_outline_enabled": bool(v)}, ("text",), {"outline_enabled": bool(v)}))
+        l.addWidget(self.text_outline_cb)
+        l.addWidget(QLabel("Outline Color"))
+        self.text_outline_btn = ColorSwatchButton(s.text_outline_color, "Outline color")
+        self.text_outline_btn.color_changed.connect(
+            lambda c: self._set_opt({"text_outline_color": color_to_str(c)}, ("text",), {"outline_color": color_to_str(c)}))
+        l.addWidget(self.text_outline_btn)
+        l.addWidget(QLabel("Outline Thickness"))
+        self.text_outline_width_spin = self._spin(1, 12, s.text_outline_width, lambda v: self._set_opt(
+            {"text_outline_width": v}, ("text",), {"outline_width": v}), "Outline thickness (px)")
+        l.addWidget(self.text_outline_width_spin)
+        self.text_shadow_cb = QCheckBox("Text Shadow"); self.text_shadow_cb.setChecked(s.text_shadow)
+        self.text_shadow_cb.toggled.connect(lambda v: self._set_opt(
+            {"text_shadow": bool(v)}, ("text",), {"shadow": bool(v)}))
+        l.addWidget(self.text_shadow_cb)
+        self._add_page("text", w, l)
+
+        # ---- Highlight
+        w, l = self._page("Highlight")
+        l.addWidget(QLabel("Color"))
+        self.highlight_color_btn = ColorSwatchButton(s.highlight, "Highlight color")
+        self.highlight_color_btn.color_changed.connect(
+            lambda c: self._set_opt({"highlight": color_to_str(c)}, ("highlight",), {"fill": color_to_str(c)}))
+        l.addWidget(self.highlight_color_btn)
+        l.addWidget(QLabel("Opacity"))
+        self.highlight_opacity_slider = QSlider(Qt.Orientation.Horizontal)
+        self.highlight_opacity_slider.setRange(10, 100); self.highlight_opacity_slider.setFixedWidth(120)
+        self.highlight_opacity_slider.setValue(int(round(s.highlight_opacity * 100)))
+        self.highlight_opacity_lbl = QLabel(f"{self.highlight_opacity_slider.value()}%")
+        def on_hl_op(v):
+            self.highlight_opacity_lbl.setText(f"{int(v)}%")
+            self._set_opt({"highlight_opacity": int(v) / 100.0}, ("highlight",), {"opacity": int(v) / 100.0})
+        self.highlight_opacity_slider.valueChanged.connect(on_hl_op)
+        l.addWidget(self.highlight_opacity_slider); l.addWidget(self.highlight_opacity_lbl)
+        self._add_page("highlight", w, l)
+
+        # ---- Blur
+        w, l = self._page("Blur")
+        l.addWidget(QLabel("Style"))
+        self.blur_style_combo = self._combo(BLUR_LABELS, s.blur_mode, lambda v: self._set_opt(
+            {"blur_mode": v}, ("blur",), {"mode": v}))
+        l.addWidget(self.blur_style_combo)
+        l.addWidget(QLabel("Amount"))
+        self.blur_amount_slider = QSlider(Qt.Orientation.Horizontal)
+        self.blur_amount_slider.setRange(2, 60); self.blur_amount_slider.setFixedWidth(120)
+        self.blur_amount_slider.setValue(int(s.blur_strength))
+        self.blur_amount_lbl = QLabel(str(self.blur_amount_slider.value()))
+        def on_blur_amt(v):
+            self.blur_amount_lbl.setText(str(int(v)))
+            self._set_opt({"blur_strength": int(v)}, ("blur",), {"strength": int(v)})
+        self.blur_amount_slider.valueChanged.connect(on_blur_amt)
+        l.addWidget(self.blur_amount_slider); l.addWidget(self.blur_amount_lbl)
+        self._add_page("blur", w, l)
+
+        # ---- Step
+        w, l = self._page("Step")
+        l.addWidget(QLabel("Shape"))
+        self.step_shape_combo = self._combo(STEP_SHAPE_LABELS, s.step_shape, lambda v: self._set_opt(
+            {"step_shape": v}, ("step",), {"step_shape": v}))
+        l.addWidget(self.step_shape_combo)
+        l.addWidget(QLabel("Size"))
+        self.step_size_spin = self._spin(16, 600, s.step_size, self._step_size_changed, "Step badge size")
+        l.addWidget(self.step_size_spin)
+        l.addWidget(QLabel("Fill"))
+        self.step_fill_btn = ColorSwatchButton(s.step_fill, "Step fill color")
+        self.step_fill_btn.color_changed.connect(
+            lambda c: self._set_opt({"step_fill": color_to_str(c)}, ("step",), {"fill": color_to_str(c)}))
+        l.addWidget(self.step_fill_btn)
+        l.addWidget(QLabel("Border"))
+        self.step_border_btn = ColorSwatchButton(s.step_border_color, "Step border color")
+        self.step_border_btn.color_changed.connect(
+            lambda c: self._set_opt({"step_border_color": color_to_str(c)}, ("step",), {"stroke": color_to_str(c)}))
+        l.addWidget(self.step_border_btn)
+        self.step_border_width_spin = self._spin(0, 12, s.step_border_width, lambda v: self._set_opt(
+            {"step_border_width": v}, ("step",), {"width": v}), "Border thickness")
+        l.addWidget(self.step_border_width_spin)
+        self.step_shadow_cb = QCheckBox("Shadow"); self.step_shadow_cb.setChecked(s.step_shadow)
+        self.step_shadow_cb.toggled.connect(lambda v: self._set_opt(
+            {"step_shadow": bool(v)}, ("step",), {"shadow": bool(v)}))
+        l.addWidget(self.step_shadow_cb)
+        l.addWidget(QLabel("Font"))
+        self.step_font_combo = QFontComboBox(); self.step_font_combo.setMaximumWidth(140)
+        self.step_font_combo.setCurrentText(s.step_font_family)
+        self.step_font_combo.currentTextChanged.connect(lambda v: self._set_opt(
+            {"step_font_family": v}, ("step",), {"font_family": v}))
+        l.addWidget(self.step_font_combo)
+        self.step_font_spin = self._spin(8, 120, s.step_font_size, lambda v: self._set_opt(
+            {"step_font_size": int(v)}, ("step",), {"font_size": int(v)}), "Font size")
+        l.addWidget(self.step_font_spin)
+        self.step_text_btn = ColorSwatchButton(s.step_text_color, "Step font / text color")
+        self.step_text_btn.color_changed.connect(
+            lambda c: self._set_opt({"step_text_color": color_to_str(c)}, ("step",), {"text_color": color_to_str(c)}))
+        l.addWidget(self.step_text_btn)
+        l.addWidget(QLabel("Text"))
+        self.step_text_edit = QLineEdit()
+        self.step_text_edit.setMaximumWidth(90)
+        self.step_text_edit.setToolTip("Text shown inside the selected Step (e.g. 8, A)")
+        self.step_text_edit.textEdited.connect(self._on_step_text_edited)
+        l.addWidget(self.step_text_edit)
+        self._sync_step_text_field()
+        self._add_page("step", w, l)
+
+        # ---- Insert (v3.4)
+        w, l = self._page("Insert")
+        self.insert_browse_btn = QPushButton("Browse Library...")
+        self.insert_browse_btn.setToolTip("Browse the built-in transparent stamp / clipart library")
+        self.insert_browse_btn.clicked.connect(self.browse_stamp_library)
+        l.addWidget(self.insert_browse_btn)
+        self.insert_import_btn = QPushButton("Import Image...")
+        self.insert_import_btn.setToolTip("Insert a PNG / SVG / WebP / JPG image as a floating layer")
+        self.insert_import_btn.clicked.connect(self.import_image_dialog)
+        l.addWidget(self.insert_import_btn)
+        l.addWidget(QLabel("Quick:"))
+        self.insert_quick_buttons = []
+        for sid in stamps.POPULAR[:8]:
+            b = QToolButton()
+            b.setIcon(QIcon(QPixmap.fromImage(stamps.render_stamp(sid, 64))))
+            b.setIconSize(QSize(26, 26))
+            b.setToolTip(f"Insert {stamps.stamp_name(sid)}")
+            b.setAutoRaise(True)
+            b.clicked.connect(lambda _c=False, s_=sid: self.insert_stamp(s_))
+            l.addWidget(b)
+            self.insert_quick_buttons.append((sid, b))
+        sep = QFrame(); sep.setFrameShape(QFrame.Shape.VLine); sep.setFrameShadow(QFrame.Shadow.Sunken)
+        l.addWidget(sep)
+        l.addWidget(QLabel("W"))
+        self.insert_w_spin = self._spin(4, 20000, 128, lambda v: self._insert_size_changed("w", v), "Width of selected image")
+        l.addWidget(self.insert_w_spin)
+        l.addWidget(QLabel("H"))
+        self.insert_h_spin = self._spin(4, 20000, 128, lambda v: self._insert_size_changed("h", v), "Height of selected image")
+        l.addWidget(self.insert_h_spin)
+        self.insert_lock_btn = QToolButton()
+        self.insert_lock_btn.setText("Lock Ratio")
+        self.insert_lock_btn.setCheckable(True)
+        self.insert_lock_btn.setChecked(True)
+        self.insert_lock_btn.setToolTip("Keep aspect ratio when changing W / H or dragging handles")
+        self.insert_lock_btn.toggled.connect(self._insert_lock_changed)
+        l.addWidget(self.insert_lock_btn)
+        l.addWidget(QLabel("Color"))
+        self.insert_color_btn = ColorSwatchButton("#FF1E88E5", "Recolor / tint selected image (transparency preserved)")
+        self.insert_color_btn.color_changed.connect(self._insert_color_changed)
+        l.addWidget(self.insert_color_btn)
+        self.insert_reset_btn = QPushButton("Reset Color")
+        self.insert_reset_btn.setToolTip("Restore the original image colors")
+        self.insert_reset_btn.clicked.connect(self._insert_reset_color)
+        l.addWidget(self.insert_reset_btn)
+        l.addWidget(QLabel("Opacity"))
+        self.insert_opacity_slider = QSlider(Qt.Orientation.Horizontal)
+        self.insert_opacity_slider.setRange(0, 100)
+        self.insert_opacity_slider.setValue(100)
+        self.insert_opacity_slider.setFixedWidth(90)
+        self.insert_opacity_slider.valueChanged.connect(self._insert_opacity_changed)
+        l.addWidget(self.insert_opacity_slider)
+        self.insert_opacity_spin = QSpinBox()
+        self.insert_opacity_spin.setRange(0, 100)
+        self.insert_opacity_spin.setSuffix("%")
+        self.insert_opacity_spin.setValue(100)
+        self.insert_opacity_spin.valueChanged.connect(self._insert_opacity_changed)
+        l.addWidget(self.insert_opacity_spin)
+        self.insert_shadow_cb = QCheckBox("Shadow")
+        self.insert_shadow_cb.toggled.connect(self._insert_shadow_changed)
+        l.addWidget(self.insert_shadow_cb)
+        self._insert_syncing = False
+        self._add_page("insert", w, l)
+
+        # ---- Fill
+        w, l = self._page("Flood Fill Color:")
+        self.fill_tool_btn = ColorSwatchButton(s.fill_tool_color, "Flood Fill color (works on transparent areas)", allow_transparent=True)
+        self.fill_tool_btn.color_changed.connect(self._set_fill_tool_color)
+        l.addWidget(self.fill_tool_btn)
+        l.addWidget(QLabel("<i>Click any area including transparent regions to flood-fill</i>"))
+        self._add_page("fill", w, l)
+
+        # ---- Cut Out
+        w, l = self._page("Cut Out Direction:")
+        self.cutout_dir_grp = QButtonGroup(self); self.cutout_dir_grp.setExclusive(True)
+        self.cutout_horiz_btn = _toggle_btn("Horizontal", s.cutout_orientation == "horizontal")
+        self.cutout_vert_btn = _toggle_btn("Vertical", s.cutout_orientation == "vertical")
+        for b in (self.cutout_horiz_btn, self.cutout_vert_btn):
+            self.cutout_dir_grp.addButton(b); l.addWidget(b)
+        self.cutout_horiz_btn.toggled.connect(lambda c: c and self._set_cutout_opts(orient="horizontal"))
+        self.cutout_vert_btn.toggled.connect(lambda c: c and self._set_cutout_opts(orient="vertical"))
+        l.addWidget(QLabel("Edge Style:"))
+        self.cutout_edge = self._combo([("smooth", "Smooth"), ("blurred", "Blurred Edges"), ("sawtooth", "Saw Tooth"),
+                                        ("wave", "Wave Edge"), ("torn", "Torn Paper")], s.cutout_edge,
+                                       lambda _v: self._set_cutout_opts())
+        l.addWidget(self.cutout_edge)
+        l.addWidget(QLabel("<i>Click 1st cut line, move, click 2nd cut line to remove & stitch</i>"))
+        self._add_page("cutout", w, l)
+
+        self.context_stack.setCurrentWidget(self._ctx_pages["select"])
+
+    def _arrow_curved_toggled(self, checked: bool):
+        if self._ctx_syncing:
+            return
+        self._broadcast_default("arrow_curved", bool(checked))
+        if self.scene is None:
+            return
+        for it in self.scene.selected_annotations():
+            if it.kind == "arrow":
+                props = {"curved": bool(checked)}
+                if checked:
+                    c1, c2 = it._default_controls()
+                    props["ctrl1"] = [c1.x(), c1.y()]
+                    props["ctrl2"] = [c2.x(), c2.y()]
+                self.scene.update_items([it], "Curve", **props)
+
+    def _shape_kind_changed(self, kind: str):
+        if self._ctx_syncing:
+            return
+        self._broadcast_default("shape_kind", kind)
+        if self.scene is None:
+            return
+        for it in list(self.scene.selected_annotations()):
+            if it.kind in ("rect", "rounded_rect", "ellipse", "diamond", "triangle") and it.kind != kind:
+                self.scene.change_item_shape(it, kind)
+
+    def _callout_size(self, w: float | None = None, h: float | None = None):
+        if self._ctx_syncing:
+            return
+        if w is not None:
+            self._broadcast_default("callout_w", float(w))
+        if h is not None:
+            self._broadcast_default("callout_h", float(h))
+        if self.scene is None:
+            return
+        for it in self.scene.selected_annotations():
+            if it.kind == "callout":
+                r = it.rect
+                self.scene.update_items([it], "Callout Size", rect=[
+                    r.x(), r.y(), float(w) if w is not None else r.width(),
+                    float(h) if h is not None else r.height()])
+
+    def _step_size_changed(self, v: float):
+        if self._ctx_syncing:
+            return
+        self._broadcast_default("step_size", float(v))
+        if self.scene is None:
+            return
+        for it in self.scene.selected_annotations():
+            if it.kind == "step":
+                c = it.rect.center()
+                self.scene.update_items([it], "Step Size", rect=[c.x() - v / 2.0, c.y() - v / 2.0, float(v), float(v)])
+
+    def _sync_context_controls(self):
+        """Refresh contextual bar widgets from sticky defaults (after hover-box edits etc.)."""
+        s = self.settings
+        self._ctx_syncing = True
+        try:
+            def combo(c, val):
+                c.blockSignals(True); c.setCurrentIndex(max(0, c.findData(val))); c.blockSignals(False)
+            def spin(sp, val):
+                sp.blockSignals(True); sp.setValue(float(val)); sp.blockSignals(False)
+            def check(cb, val):
+                cb.blockSignals(True); cb.setChecked(bool(val)); cb.blockSignals(False)
+            def color(btn, val):
+                btn.set_color(QColor(val))
+            # Draw
+            check(self.draw_float_btn, s.draw_mode == "float"); check(self.draw_flat_btn, s.draw_mode == "flat")
+            color(self.draw_color_btn, s.draw_color); spin(self.draw_width_spin, s.draw_width)
+            combo(self.draw_texture_combo, s.draw_texture); check(self.draw_shadow_cb, s.draw_shadow)
+            # Erase
+            check(self.erase_circle_btn, s.erase_shape == "circle"); check(self.erase_square_btn, s.erase_shape == "square")
+            spin(self.erase_width_spin, s.erase_width); color(self.erase_color_btn, s.erase_color)
+            check(self.erase_trans_cb, QColor(s.erase_color).alpha() == 0)
+            # Arrow / Line
+            color(self.arrow_color_btn, s.arrow_color); spin(self.arrow_width_spin, s.arrow_width)
+            combo(self.arrow_line_combo, s.arrow_line_style); combo(self.arrow_start_combo, s.arrow_start_cap)
+            combo(self.arrow_end_combo, s.arrow_end_cap); check(self.arrow_curved_btn, s.arrow_curved)
+            check(self.arrow_shadow_cb, s.arrow_shadow)
+            color(self.line_color_btn, s.line_color); spin(self.line_width_spin, s.line_width)
+            combo(self.line_style_combo, s.line_style); check(self.line_shadow_cb, s.line_shadow)
+            # Shape / Ellipse
+            if s.shape_kind != "ellipse":
+                combo(self.shape_kind_combo, s.shape_kind)
+            for b in (self.shape_border_btn, self.ellipse_border_btn):
+                color(b, s.shape_stroke)
+            for b in (self.shape_fill_btn, self.ellipse_fill_btn):
+                color(b, s.shape_fill)
+            for cb in (self.shape_trans_cb, self.ellipse_trans_cb):
+                check(cb, QColor(s.shape_fill).alpha() == 0)
+            for sp in (self.shape_width_spin, self.ellipse_width_spin):
+                spin(sp, s.shape_width)
+            for c in (self.shape_border_style, self.ellipse_border_style):
+                combo(c, s.shape_line_style)
+            check(self.shape_shadow_cb, s.shape_shadow); check(self.ellipse_shadow_cb, s.shape_shadow)
+            # Callout
+            combo(self.callout_style_combo, s.callout_style); color(self.callout_border_btn, s.callout_stroke)
+            color(self.callout_fill_btn, s.callout_fill); check(self.callout_trans_cb, QColor(s.callout_fill).alpha() == 0)
+            spin(self.callout_width_spin, s.callout_width); check(self.callout_shadow_cb, s.callout_shadow)
+            spin(self.callout_w_spin, s.callout_w); spin(self.callout_h_spin, s.callout_h)
+            self.callout_font_combo.blockSignals(True); self.callout_font_combo.setCurrentText(s.callout_font_family)
+            self.callout_font_combo.blockSignals(False)
+            spin(self.callout_font_spin, s.callout_font_size); color(self.callout_text_btn, s.callout_text_color)
+            # Text
+            self.font_combo.blockSignals(True); self.font_combo.setCurrentText(s.font_family); self.font_combo.blockSignals(False)
+            spin(self.font_spin, s.font_size); color(self.text_color_btn, s.text_color)
+            check(self.text_bold_btn, s.text_bold); check(self.text_italic_btn, s.text_italic)
+            check(self.text_under_btn, s.text_underline); check(self.text_outline_cb, s.text_outline_enabled)
+            color(self.text_outline_btn, s.text_outline_color); spin(self.text_outline_width_spin, s.text_outline_width)
+            check(self.text_shadow_cb, s.text_shadow)
+            # Highlight / Blur
+            color(self.highlight_color_btn, s.highlight)
+            self.highlight_opacity_slider.blockSignals(True)
+            self.highlight_opacity_slider.setValue(int(round(s.highlight_opacity * 100)))
+            self.highlight_opacity_slider.blockSignals(False)
+            self.highlight_opacity_lbl.setText(f"{self.highlight_opacity_slider.value()}%")
+            combo(self.blur_style_combo, s.blur_mode)
+            self.blur_amount_slider.blockSignals(True); self.blur_amount_slider.setValue(int(s.blur_strength))
+            self.blur_amount_slider.blockSignals(False)
+            self.blur_amount_lbl.setText(str(int(s.blur_strength)))
+            # Step
+            combo(self.step_shape_combo, s.step_shape); spin(self.step_size_spin, s.step_size)
+            color(self.step_fill_btn, s.step_fill); color(self.step_border_btn, s.step_border_color)
+            spin(self.step_border_width_spin, s.step_border_width); check(self.step_shadow_cb, s.step_shadow)
+            self.step_font_combo.blockSignals(True); self.step_font_combo.setCurrentText(s.step_font_family)
+            self.step_font_combo.blockSignals(False)
+            spin(self.step_font_spin, s.step_font_size); color(self.step_text_btn, s.step_text_color)
+        finally:
+            self._ctx_syncing = False
+
+    # ---------------------------------------------------------------- props
+    def _broadcast_default(self, key: str, value):
+        setattr(self.settings, key, value)
+        for sc in self.scenes.values():
+            sc.defaults[key] = value
+
+    def _on_scene_defaults_changed(self, d: dict):
+        self.settings.apply_canvas_defaults(d)
+        self._sync_context_controls()
+        for sc in self.scenes.values():
+            if sc is not self.scene:
+                sc.defaults.update(d)
+
+    def _set_stroke(self, c: QColor):
+        val = color_to_str(c)
+        self._broadcast_default("stroke", val)
+        if self.scene:
+            sel = self.scene.selected_annotations()
+            for it in sel:
+                key = "text_color" if it.kind == "text" else "stroke"
+                self.scene.update_items([it], "Color", **{key: val})
+
+    def _set_fill(self, c: QColor):
+        val = color_to_str(c)
+        self._broadcast_default("fill", val)
+        if self.scene:
+            self.scene.update_items(self.scene.selected_annotations(), "Fill", fill=val)
+
+    def _set_fill_tool_color(self, c: QColor):
+        self._broadcast_default("fill_tool_color", color_to_str(c))
+
+    def _set_draw_opt(self, key: str, val):
+        self._broadcast_default(key, val)
+
+    def _set_erase_opt(self, key: str, val):
+        self._broadcast_default(key, val)
+
+    def _set_cutout_opts(self, orient: str | None = None):
+        if orient is None:
+            orient = "vertical" if self.cutout_vert_btn.isChecked() else "horizontal"
+        edge = self.cutout_edge.currentData()
+        self._broadcast_default("cutout_orientation", orient)
+        self._broadcast_default("cutout_edge", edge)
+        if self.scene and self.scene.cutout_overlay is not None:
+            self.scene.cutout_overlay.orientation = orient
+            self.scene.cutout_overlay.edge_style = edge
+            self.scene.cutout_overlay.pos1 = None
+            self.scene.cutout_overlay.pos2 = None
+            self.scene.cutout_overlay.update()
+
+    def _apply_prop(self, key, value, blur_only=False):
+        if not self.scene:
+            return
+        dkey = {"mode": "blur_mode", "strength": "blur_strength"}.get(key, key)
+        self._broadcast_default(dkey, value)
+        items = self.scene.selected_annotations()
+        if blur_only:
+            items = [i for i in items if isinstance(i, BlurItem)]
+        if items:
+            self.scene.update_items(items, "Properties", **{key: value})
+
+    def _apply_text_prop(self, item_key: str, value, settings_key: str | None = None):
+        skey = settings_key or item_key
+        self._broadcast_default(skey, value)
+        if not self.scene:
+            return
+        items = self.scene.selected_annotations()
+        if item_key in ("bold", "italic", "underline", "outline_enabled", "outline_color", "outline_width"):
+            items = [i for i in items if isinstance(i, TextItem)]
+        if items:
+            self.scene.update_items(items, "Text Style", **{item_key: value})
+
+    # ---------------------------------------------------------------- v3.4 Insert
+    def _selected_image(self):
+        sc = self.scene
+        if sc is None:
+            return None
+        try:
+            sel = [i for i in sc.selected_annotations() if isinstance(i, ImageItem)]
+        except RuntimeError:
+            return None
+        return sel[0] if len(sel) == 1 else None
+
+    def _activate_inserted(self, uid):
+        """Switch to Insert while keeping the new image selected, pinned and synced."""
+        sc = self.scene
+        if sc is not None and sc.tool != "insert":
+            sc.set_tool("insert", keep_selection=True)
+        self.tool_actions["insert"].setChecked(True)
+        self._switch_context_page("insert")
+        it = sc.item_by_uid(uid) if sc is not None and uid else None
+        if it is not None:
+            if not it.isSelected():
+                sc.clearSelection(); it.setSelected(True)
+            self.view.hover_popup.pin_for_item(it)
+        self._sync_insert_controls()
+
+    def visible_center(self):
+        v = self.view
+        return v.mapToScene(v.viewport().rect().center())
+
+    def insert_stamp(self, stamp_id: str) -> str | None:
+        if self.scene is None:
+            return None
+        uid = self.scene.insert_image(stamps.render_stamp(stamp_id, 256), self.visible_center(), 128.0,
+                                      stamp_id=stamp_id, label=f"Insert {stamps.stamp_name(stamp_id)}")
+        self._activate_inserted(uid)
+        self.status.emit(f"Inserted {stamps.stamp_name(stamp_id)} - edit Size, Color, Opacity in the Insert bar or floating edit box")
+        return uid
+
+    def insert_image_file(self, path: str) -> str | None:
+        if self.scene is None or not path:
+            return None
+        img = load_image_with_alpha(path)
+        if img is None:
+            self.status.emit(f"Could not load image: {path}")
+            return None
+        uid = self.scene.insert_image(img, self.visible_center(), label="Import Image")
+        self._activate_inserted(uid)
+        self.status.emit(f"Imported {os.path.basename(str(path))} as a floating image")
+        return uid
+
+    def browse_stamp_library(self):
+        dlg = StampLibraryDialog(self)
+        if dlg.exec() == QDialog.DialogCode.Accepted and dlg.chosen:
+            self.insert_stamp(dlg.chosen)
+
+    def import_image_dialog(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Import Image", "", "Images (*.png *.svg *.webp *.jpg *.jpeg *.bmp *.gif);;All files (*)")
+        if path:
+            self.insert_image_file(path)
+
+    def _sync_insert_controls(self):
+        if not hasattr(self, "insert_w_spin"):
+            return
+        it = self._selected_image()
+        self._insert_syncing = True
+        try:
+            widgets = (self.insert_w_spin, self.insert_h_spin, self.insert_lock_btn, self.insert_color_btn,
+                       self.insert_reset_btn, self.insert_opacity_slider, self.insert_opacity_spin,
+                       self.insert_shadow_cb)
+            for wdg in widgets:
+                wdg.setEnabled(it is not None)
+            if it is None:
+                return
+            r = it.rect
+            for sp, val in ((self.insert_w_spin, r.width()), (self.insert_h_spin, r.height())):
+                sp.blockSignals(True); sp.setValue(float(round(val))); sp.blockSignals(False)
+            self.insert_lock_btn.blockSignals(True); self.insert_lock_btn.setChecked(bool(it.lock_aspect))
+            self.insert_lock_btn.blockSignals(False)
+            if it.tint_color:
+                self.insert_color_btn.set_color(QColor(it.tint_color))
+            self.insert_reset_btn.setEnabled(bool(it.tint_color))
+            pct = int(round(it.opacity_value * 100))
+            for wdg in (self.insert_opacity_slider, self.insert_opacity_spin):
+                wdg.blockSignals(True); wdg.setValue(pct); wdg.blockSignals(False)
+            self.insert_shadow_cb.blockSignals(True); self.insert_shadow_cb.setChecked(bool(it.shadow))
+            self.insert_shadow_cb.blockSignals(False)
+        finally:
+            self._insert_syncing = False
+
+    def _insert_size_changed(self, which: str, v: float):
+        if self._insert_syncing or self.scene is None:
+            return
+        it = self._selected_image()
+        if it is None:
+            return
+        r = it.rect
+        ratio = r.width() / max(1e-6, r.height())
+        w, h = r.width(), r.height()
+        if which == "w":
+            w = float(v)
+            if it.lock_aspect:
+                h = w / ratio
+        else:
+            h = float(v)
+            if it.lock_aspect:
+                w = h * ratio
+        self.scene.update_items([it], "Resize Image", rect=[r.x(), r.y(), max(4.0, w), max(4.0, h)])
+        self._sync_insert_controls()
+
+    def _insert_lock_changed(self, v: bool):
+        if self._insert_syncing or self.scene is None:
+            return
+        it = self._selected_image()
+        if it is not None:
+            self.scene.update_items([it], "Lock Ratio", lock_aspect=bool(v))
+
+    def _insert_color_changed(self, c: QColor):
+        if self._insert_syncing or self.scene is None:
+            return
+        it = self._selected_image()
+        if it is not None:
+            self.scene.update_items([it], "Recolor Image", tint_color=color_to_str(c))
+            self._sync_insert_controls()
+
+    def _insert_reset_color(self):
+        if self.scene is None:
+            return
+        it = self._selected_image()
+        if it is not None:
+            self.scene.update_items([it], "Reset Image Color", tint_color=None)
+            self._sync_insert_controls()
+
+    def _insert_opacity_changed(self, v: int):
+        if self._insert_syncing or self.scene is None:
+            return
+        it = self._selected_image()
+        if it is not None:
+            self.scene.update_items([it], "Image Opacity", opacity=max(0, min(100, int(v))) / 100.0)
+            self._sync_insert_controls()
+
+    def _insert_shadow_changed(self, v: bool):
+        if self._insert_syncing or self.scene is None:
+            return
+        it = self._selected_image()
+        if it is not None:
+            self.scene.update_items([it], "Image Shadow", shadow=bool(v))
+
+    # ---------------------------------------------------------------- docs
+    def set_tool(self, tool: str):
+        if self.scene:
+            self.scene.set_tool(tool)
+        if tool in self.tool_actions:
+            self.tool_actions[tool].setChecked(True)
+        self._switch_context_page(tool)
+
+    def _switch_context_page(self, tool: str):
+        page = self._ctx_pages.get(tool, self._ctx_pages["select"])
+        self._sync_context_controls()
+        self.context_stack.setCurrentWidget(page)
+
+    def _on_tool_changed(self, tool):
+        if tool in self.tool_actions:
+            self.tool_actions[tool].setChecked(True)
+        self._switch_context_page(tool)
+        if tool == "cutout":
+            self.status.emit("Cut Out: choose Horizontal or Vertical, click 1st cut line, move, click 2nd cut line (Esc cancels)")
+        elif tool == "draw":
+            self.status.emit("Draw: choose Float Draw (editable object) or Flat Draw (paint on base image), color, thickness & texture")
+        elif tool == "erase":
+            self.status.emit("Erase: erases flattened base image only (transparent by default; leaves floating objects untouched)")
+        elif tool == "fill":
+            self.status.emit("Fill: click any colored or transparent area on the canvas to flood-fill")
+        elif tool == "select":
+            self.status.emit("Select: hover an object to edit it, click a Step to edit its text, or drag empty canvas for a selection box")
+
+    def open_capture(self, cid: int):
+        if cid == self.current_id:
+            return
+        self.save_current()
+        if cid not in self.scenes:
+            rec = self.library.get(cid)
+            sc = CanvasScene(self.library.load_image(cid), self.settings.canvas_defaults(), self)
+            sc.load_elements(rec["elements"])
+            sc.undo_stack.setClean()
+            sc.undo_stack.indexChanged.connect(lambda _i: self._on_changed())
+            sc.document_changed.connect(lambda: self._sync_step_text_field())
+            sc.document_changed.connect(lambda: self._sync_insert_controls())
+            sc.defaults_changed.connect(self._on_scene_defaults_changed)
+            sc.tool_changed.connect(self._on_tool_changed)
+            sc.selectionChanged.connect(self._sync_enabled)
+            sc.text_edit_requested.connect(self.edit_text)
+            sc.item_created.connect(self._on_item_created)
+            sc.item_activated.connect(self._on_item_activated)
+            sc.selectionChanged.connect(self._on_selection_for_bar)
+            sc.status_message.connect(self.status.emit)
+            self.scenes[cid] = sc
+        self.current_id = cid
+        self.scene = self.scenes[cid]
+        self.view.setScene(self.scene)
+        self.set_tool("select")
+        QTimer.singleShot(0, self.view.fit)
+        self.view.fit()
+        self.refresh_tray()
+        self._sync_enabled()
+
+    def shutdown(self):
+        """Detach all open documents (called when the window closes)."""
+        self.view._finish_inline_edit(commit=False)
+        self.view.hover_popup.hide_now()
+        self.save_current()
+        self._autosave.stop()
+        self.view.setScene(None)
+        for sc in self.scenes.values():
+            sc.blockSignals(True)
+            sc.undo_stack.blockSignals(True)
+
+    def close_capture(self, cid: int):
+        sc = self.scenes.pop(cid, None)
+        if cid == self.current_id:
+            self.current_id, self.scene = None, None
+            self.view.setScene(None)
+        if sc is not None:
+            sc.deleteLater()
+
+    # ---------------------------------------------------------- v3.3 selection -> tool + editor bar
+    KIND_TOOL = {
+        "freehand": "draw", "arrow": "arrow", "line": "line",
+        "rect": "rect", "rounded_rect": "rect", "diamond": "rect", "triangle": "rect",
+        "ellipse": "ellipse", "callout": "callout", "text": "text", "highlight": "highlight",
+        "blur": "blur", "step": "step", "image": "insert",
+    }
+
+    def _on_item_activated(self, uid):
+        sc = self.scene
+        it = sc.item_by_uid(uid) if sc is not None else None
+        if it is None:
+            return
+        tool = self.KIND_TOOL.get(it.kind)
+        if tool is None:
+            return
+        if sc.tool != tool and sc.tool not in ("crop",):
+            sc.set_tool(tool, keep_selection=True)
+        if tool in self.tool_actions:
+            self.tool_actions[tool].setChecked(True)
+        self._switch_context_page(tool)
+        self._sync_bar_from_item(it)
+
+    def _on_selection_for_bar(self):
+        sc = self.scene
+        if sc is None:
+            return
+        try:
+            sel = sc.selected_annotations()
+        except RuntimeError:
+            return
+        if len(sel) == 1:
+            self._sync_bar_from_item(sel[0])
+        else:
+            self._sync_step_text_field()
+
+    def _sync_bar_from_item(self, it):
+        """Show the selected element's current settings in the editor bar."""
+        d = it.to_dict()
+        df = {}
+        k = it.kind
+        if k == "step":
+            df = {"step_shape": it.step_shape, "step_fill": d["fill"], "step_border_color": d["stroke"],
+                  "step_border_width": d["width"], "step_font_family": d["font_family"],
+                  "step_font_size": d["font_size"], "step_text_color": d["text_color"],
+                  "step_shadow": d["shadow"], "step_size": float(max(it.rect.width(), it.rect.height()))}
+        elif k == "arrow":
+            df = {"arrow_color": d["stroke"], "arrow_width": d["width"], "arrow_line_style": it.line_style,
+                  "arrow_start_cap": it.start_cap, "arrow_end_cap": it.end_cap, "arrow_curved": bool(it.curved),
+                  "arrow_shadow": d["shadow"]}
+        elif k == "line":
+            df = {"line_color": d["stroke"], "line_width": d["width"], "line_style": it.line_style,
+                  "line_shadow": d["shadow"]}
+        elif k in ("rect", "rounded_rect", "ellipse", "diamond", "triangle"):
+            df = {"shape_stroke": d["stroke"], "shape_fill": d["fill"], "shape_width": d["width"],
+                  "shape_shadow": d["shadow"], "shape_line_style": it.line_style}
+            if k != "ellipse":
+                df["shape_kind"] = k
+        elif k == "callout":
+            df = {"callout_style": it.callout_style, "callout_stroke": d["stroke"], "callout_fill": d["fill"],
+                  "callout_width": d["width"], "callout_shadow": d["shadow"], "callout_text_color": d["text_color"],
+                  "callout_font_family": d["font_family"], "callout_font_size": d["font_size"],
+                  "callout_bold": bool(it.bold), "callout_w": float(it.rect.width()),
+                  "callout_h": float(it.rect.height())}
+        elif k == "text":
+            df = {"font_family": d["font_family"], "font_size": d["font_size"], "text_color": d["text_color"],
+                  "text_bold": bool(it.bold), "text_italic": bool(it.italic), "text_underline": bool(it.underline),
+                  "text_outline_enabled": bool(it.outline_enabled), "text_outline_color": d.get("outline_color", self.settings.text_outline_color),
+                  "text_outline_width": float(it.outline_width), "text_shadow": d["shadow"]}
+        elif k == "highlight":
+            df = {"highlight": d["fill"], "highlight_opacity": float(it.opacity_value)}
+        elif k == "blur":
+            df = {"blur_mode": it.mode, "blur_strength": int(it.strength)}
+        elif k == "freehand":
+            df = {"draw_color": d["stroke"], "draw_width": d["width"], "draw_texture": it.texture,
+                  "draw_shadow": d["shadow"]}
+        for key, v in df.items():
+            setattr(self.settings, key, v)
+        self._sync_context_controls()
+        self._sync_step_text_field()
+        self._sync_insert_controls()
+
+    def _selected_step(self):
+        sc = self.scene
+        if sc is None:
+            return None
+        sel = [i for i in sc.selected_annotations() if i.kind == "step"]
+        return sel[0] if len(sel) == 1 else None
+
+    def _sync_step_text_field(self):
+        if not hasattr(self, "step_text_edit"):
+            return
+        st = self._selected_step()
+        self.step_text_edit.blockSignals(True)
+        self.step_text_edit.setText(st.text if st is not None else "")
+        self.step_text_edit.setPlaceholderText("" if st is not None else "select a Step")
+        self.step_text_edit.setEnabled(st is not None)
+        self.step_text_edit.blockSignals(False)
+
+    def _on_step_text_edited(self, text: str):
+        st = self._selected_step()
+        if st is not None and self.scene is not None:
+            self.scene.set_item_text(st.uid, text)
+
+    def _on_item_created(self, uid):
+        it = self.scene.item_by_uid(uid) if self.scene else None
+        if it is not None and it.kind in ("text", "callout") and self.isVisible() and QApplication.platformName() != "offscreen":
+            self.edit_text(uid)
+
+    def edit_text(self, uid: str):
+        if self.scene is None:
+            return
+        if not self.view.start_inline_edit(uid):
+            it = self.scene.item_by_uid(uid)
+            if it is not None:
+                text, ok = QInputDialog.getMultiLineText(self, f"Edit {it.label}", "Text:", it.text)
+                if ok:
+                    self.scene.set_item_text(uid, text)
+
+    def _on_changed(self):
+        self._sync_enabled()
+        self._autosave.start()
+
+    def _sync_enabled(self):
+        try:
+            self._sync_enabled_impl()
+        except RuntimeError:
+            pass
+
+    def _sync_enabled_impl(self):
+        sc = self.scene
+        has = sc is not None
+        for a in list(self.tool_actions.values()) + [self.act_canvas, self.act_copy, self.act_save,
+                                                     self.act_flatten_all, self.act_reset_steps]:
+            a.setEnabled(has)
+        self.effects_button.setEnabled(has)
+        sel = bool(has and sc.selected_annotations())
+        for a in (self.act_flatten_sel, self.act_raise, self.act_lower, self.act_delete):
+            a.setEnabled(sel)
+        self.act_undo.setEnabled(has and sc.undo_stack.canUndo())
+        self.act_redo.setEnabled(has and sc.undo_stack.canRedo())
+        if has:
+            self.act_undo.setToolTip(f"Undo {sc.undo_stack.undoText()}")
+            self.act_redo.setToolTip(f"Redo {sc.undo_stack.redoText()}")
+
+    def save_current(self):
+        sc, cid = self.scene, self.current_id
+        if sc is None or cid is None or sc.undo_stack.isClean() or not self.library.exists(cid):
+            return
+        self.library.update_capture(cid, image=sc.base_image, elements=sc.elements(),
+                                    thumbnail=sc.render_composite())
+        sc.undo_stack.setClean()
+        self.document_saved.emit(cid)
+        self.refresh_tray()
+
+    def refresh_tray(self, rows: list[dict] | None = None):
+        rows = self.library.recent(40) if rows is None else rows
+        thumbs = {r["id"]: self.library.load_thumbnail(r["id"]) for r in rows}
+        self.tray.populate(rows, thumbs, self.current_id)
+
+    # ---------------------------------------------------------------- actions
+    def undo(self):
+        if self.scene:
+            self.scene.undo_stack.undo()
+
+    def redo(self):
+        if self.scene:
+            self.scene.undo_stack.redo()
+
+    def flatten_selected(self):
+        if self.scene and self.scene.flatten_selected():
+            self.status.emit("Flattened selected annotations onto the image")
+
+    def flatten_all(self):
+        if self.scene and self.scene.flatten():
+            self.status.emit("Flattened all annotations onto the image")
+
+    def reset_steps(self):
+        if self.scene:
+            self.scene.reset_steps(1)
+            self.status.emit("Step numbers will restart at 1")
+
+    def apply_effect(self, name, **kw):
+        if not self.scene:
+            return
+        scope = "selected item" if len(self.scene.selected_annotations()) == 1 else "whole image"
+        self.scene.apply_effect(name, **kw)
+        if scope == "whole image":
+            self.view.fit()
+        self.status.emit(f"Applied {name.replace('_', ' ')} to {scope}")
+
+    def _tint_effect(self):
+        c = QColorDialog.getColor(QColor("#1a73e8"), self, "Tint Color")
+        if c.isValid():
+            self.apply_effect("color_filter", preset="tint", tint_color=c.name())
+
+    def _bc_effect(self):
+        b, ok = QInputDialog.getDouble(self, "Brightness", "Brightness factor (0.2 - 2.5):", 1.15, 0.2, 2.5, 2)
+        if not ok:
+            return
+        c, ok = QInputDialog.getDouble(self, "Contrast", "Contrast factor (0.2 - 2.5):", 1.15, 0.2, 2.5, 2)
+        if ok:
+            self.apply_effect("color_filter", preset="brightness_contrast", brightness=b, contrast=c)
+
+    def _rotate_custom(self):
+        ang, ok = QInputDialog.getDouble(self, "Rotate", "Angle in degrees (clockwise):", 45.0, -360.0, 360.0, 1)
+        if ok:
+            self.apply_effect("rotate", angle=ang)
+
+    def _opacity_effect(self):
+        pct, ok = QInputDialog.getInt(self, "Opacity", "Opacity (0 - 100%):", 60, 0, 100)
+        if ok:
+            self.apply_effect("opacity", opacity=pct / 100.0)
+
+    def canvas_size_dialog(self):
+        if not self.scene:
+            return
+        d = CanvasSizeDialog(self.scene.base_image.width(), self.scene.base_image.height(), self)
+        if d.exec() == QDialog.DialogCode.Accepted:
+            d.apply_to(self.scene)
+            self.view.fit()
+
+    def composite(self) -> QImage | None:
+        return self.scene.render_composite() if self.scene else None
+
+    def copy_to_clipboard(self):
+        if self.scene is not None and self.scene.marquee is not None:
+            if self.scene.copy_marquee_to_clipboard():
+                return
+        img = self.composite()
+        if img is not None:
+            copy_image_to_clipboard(img)
+            self.status.emit("Copied to clipboard (alpha transparency preserved)")
+
+    def export_dialog(self):
+        img = self.composite()
+        if img is None:
+            return
+        from pathlib import Path
+        folder = Path(self.settings.save_folder).expanduser()
+        folder.mkdir(parents=True, exist_ok=True)
+        ext = {"PNG": "png", "JPEG": "jpg", "WEBP": "webp"}.get(self.settings.default_format, "png")
+        title = self.library.get(self.current_id)["title"] if self.current_id else "capture"
+        safe = "".join(c if c.isalnum() or c in " -_" else "_" for c in title).strip() or "capture"
+        path, _ = QFileDialog.getSaveFileName(self, "Export", str(folder / f"{safe}.{ext}"),
+                                              "PNG (*.png);;JPEG (*.jpg *.jpeg);;WebP (*.webp)")
+        if path:
+            export_image(img, path)
+            self.status.emit(f"Saved {path}")
+
+
+def _safe_disconnect(scene):
+    try:
+        scene.selectionChanged.disconnect()
+    except (RuntimeError, TypeError):
+        pass
+
+
+def export_image(img: QImage, path: str) -> bool:
+    """Save composite to PNG (full alpha), JPEG (white bg), or WebP (full alpha)."""
+    low = path.lower()
+    if low.endswith((".jpg", ".jpeg")):
+        flat = QImage(img.size(), QImage.Format.Format_RGB32)
+        flat.fill(QColor("white"))
+        from PyQt6.QtGui import QPainter
+        p = QPainter(flat); p.drawImage(0, 0, img); p.end()
+        return flat.save(path, "JPEG", 92)
+    if low.endswith(".webp"):
+        if img.save(path, "WEBP", 90):
+            return True
+        try:
+            effects.qimage_to_pil(img).save(path, "WEBP", quality=90)
+            return True
+        except Exception:
+            return False
+    return img.convertToFormat(QImage.Format.Format_ARGB32).save(path, "PNG")

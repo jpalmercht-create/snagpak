@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "snaptray"
+version = "3.4.0"
+description = "Screen capture, annotation editor and capture library for Linux (Wayland-friendly)"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+dependencies = ["PyQt6>=6.4", "Pillow>=9.0"]
+
+[project.optional-dependencies]
+dev = ["pytest>=7"]
+
+[project.scripts]
+snaptray = "snaptray.app:main"
+
+[tool.setuptools]
+packages = ["snaptray"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

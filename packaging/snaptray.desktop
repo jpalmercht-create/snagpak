@@ -1,0 +1,30 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=SnapTray
+GenericName=Screenshot Tool
+Comment=Capture, annotate and organize screenshots
+Exec=snaptray
+Icon=snaptray
+Terminal=false
+Categories=Graphics;Utility;
+Keywords=screenshot;capture;annotate;editor;wayland;
+StartupNotify=true
+StartupWMClass=snaptray
+Actions=Region;Window;Full;Library;
+
+[Desktop Action Region]
+Name=Capture Region
+Exec=snaptray --capture region
+
+[Desktop Action Window]
+Name=Capture Window
+Exec=snaptray --capture window
+
+[Desktop Action Full]
+Name=Capture Full Screen
+Exec=snaptray --capture fullscreen
+
+[Desktop Action Library]
+Name=Open Library
+Exec=snaptray --library

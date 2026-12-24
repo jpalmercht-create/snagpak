@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.snaptray.SnapTray</id>
+  <metadata_license>MIT</metadata_license>
+  <project_license>MIT</project_license>
+  <name>SnapTray</name>
+  <summary>Capture, annotate and organize screenshots on Linux</summary>
+  <description>
+    <p>
+      SnapTray is an open-source screen capture, annotation editor and capture library for Linux,
+      designed to work on both Wayland and X11 desktops. Press Print Screen, drag a box and release
+      to capture a region instantly, then mark it up with arrows, shapes, callouts, numbered steps,
+      text, freehand drawing, highlights, blur and stamps.
+    </p>
+    <p>Features include:</p>
+    <ul>
+      <li>Instant click-drag-release region capture through the XDG Desktop Portal, with fallbacks for GNOME, wlroots and KDE.</li>
+      <li>Transparent canvas expansion and clipboard copies that keep their alpha channel.</li>
+      <li>Floating annotation objects with hover edit boxes and a contextual editor bar for every tool.</li>
+      <li>Curved arrows, callouts with movable tails, numbered steps, freehand Draw (floating or flat) with spray-paint textures, and a transparent eraser.</li>
+      <li>Fill, and horizontal or vertical Cut Out with five edge styles.</li>
+      <li>Effects such as color filters, greyscale, invert, sharpen, rotate and opacity, for the whole image or a single item.</li>
+      <li>55 original built-in transparent stamps plus import of your own PNG or SVG images.</li>
+      <li>A library sidebar organized by date, folder and tag, mirrored to real folders in ~/Pictures/SnapTray.</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">snaptray.desktop</launchable>
+  <screenshots>
+    <screenshot type="default">
+      <caption>Editor with the Insert tool and a selected transparent stamp</caption>
+      <image>https://raw.githubusercontent.com/jpalmercht-create/snaptray/main/screenshots/editor_v3_4_insert.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Built-in stamp library</caption>
+      <image>https://raw.githubusercontent.com/jpalmercht-create/snaptray/main/screenshots/insert_library_dialog.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Vertical Cut Out with a wave edge</caption>
+      <image>https://raw.githubusercontent.com/jpalmercht-create/snaptray/main/screenshots/cutout_vertical_view.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Capture library with the sidebar on the right</caption>
+      <image>https://raw.githubusercontent.com/jpalmercht-create/snaptray/main/screenshots/library_view.png</image>
+    </screenshot>
+  </screenshots>
+  <categories>
+    <category>Graphics</category>
+    <category>Utility</category>
+  </categories>
+  <keywords>
+    <keyword>screenshot</keyword>
+    <keyword>capture</keyword>
+    <keyword>annotate</keyword>
+  </keywords>
+  <provides>
+    <binary>snaptray</binary>
+  </provides>
+  <releases>
+    <release version="3.4.0" date="2026-12-23">
+      <description>
+        <p>Initial public open-source release.</p>
+      </description>
+    </release>
+  </releases>
+  <content_rating type="oars-1.1"/>
+</component>

@@ -1,0 +1,48 @@
+import os
+import sys
+from pathlib import Path
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import pytest
+from PyQt6.QtGui import QColor, QImage, QPainter
+from PyQt6.QtWidgets import QApplication
+
+
+_APP = QApplication.instance() or QApplication([])   # lives for the whole session
+
+
+@pytest.fixture(scope="session")
+def qapp():
+    return _APP
+
+
+@pytest.fixture
+def data_dir(tmp_path, monkeypatch):
+    monkeypatch.setenv("SNAPTRAY_DATA_DIR", str(tmp_path / "data"))
+    return tmp_path / "data"
+
+
+@pytest.fixture
+def library(qapp, data_dir):
+    from snaptray.library import Library
+    lib = Library()
+    yield lib
+    lib.close()
+
+
+def make_image(w=200, h=120, color="#3366cc"):
+    img = QImage(w, h, QImage.Format.Format_ARGB32_Premultiplied)
+    img.fill(QColor(color))
+    p = QPainter(img)
+    for x in range(0, w, 10):    # stripes so blur/pixelate changes pixels
+        p.fillRect(x, 0, 5, h, QColor("white"))
+    p.end()
+    return img
+
+
+@pytest.fixture
+def scene(qapp):
+    from snaptray.canvas import CanvasScene
+    return CanvasScene(make_image())

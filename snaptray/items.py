@@ -1,0 +1,1412 @@
+"""Editable, non-destructive annotation items for the editor canvas.
+
+Each annotation is a QGraphicsItem that can be selected, hovered, moved,
+resized via handles, styled via the floating hover box, and serialised to/from
+a plain dict (stored as JSON in the library).
+"""
+from __future__ import annotations
+
+import base64
+import math
+import random
+import uuid
+
+from PyQt6.QtCore import QBuffer, QByteArray, QIODevice, QLineF, QPointF, QRect, QRectF, Qt
+from PyQt6.QtGui import (QBrush, QColor, QFont, QFontMetricsF, QImage, QPainter, QPainterPath,
+                         QPainterPathStroker, QPen, QPolygonF, QTextOption)
+from PyQt6.QtWidgets import QGraphicsItem
+
+from . import effects
+
+HANDLE_PX = 9.0
+_C = Qt.CursorShape
+HANDLE_CURSORS = {
+    "tl": _C.SizeFDiagCursor, "br": _C.SizeFDiagCursor,
+    "tr": _C.SizeBDiagCursor, "bl": _C.SizeBDiagCursor,
+    "t": _C.SizeVerCursor, "b": _C.SizeVerCursor,
+    "l": _C.SizeHorCursor, "r": _C.SizeHorCursor,
+    "p1": _C.CrossCursor, "p2": _C.CrossCursor,
+    "c1": _C.OpenHandCursor, "c2": _C.OpenHandCursor,
+    "tail": _C.OpenHandCursor,
+}
+SELECTION_BLUE = QColor("#1a73e8")
+CURVE_HANDLE_ORANGE = QColor("#f57c00")
+
+ARROW_CAPS = ("none", "open", "filled", "stealth", "circle", "diamond", "square")
+LINE_STYLES = ("solid", "dashed", "dotted")
+SHAPE_KINDS = ("rect", "rounded_rect", "ellipse", "callout", "diamond", "triangle")
+CALLOUT_STYLES = ("rounded", "rect", "circle", "oval")
+STEP_SHAPES = ("circle", "rounded_square", "square", "diamond", "hexagon")
+BLUR_MODES = ("gaussian", "pixelate", "box")
+DRAW_TEXTURES = ("smooth", "chalk", "spray_fine", "spray_heavy")
+
+
+def rect_handle_points(r: QRectF) -> dict[str, QPointF]:
+    c = r.center()
+    return {
+        "tl": r.topLeft(), "t": QPointF(c.x(), r.top()), "tr": r.topRight(),
+        "r": QPointF(r.right(), c.y()), "br": r.bottomRight(),
+        "b": QPointF(c.x(), r.bottom()), "bl": r.bottomLeft(), "l": QPointF(r.left(), c.y()),
+    }
+
+
+def move_rect_handle(r: QRectF, key: str, p: QPointF, min_size: float = 4.0) -> QRectF:
+    r = QRectF(r)
+    if key in ("l", "tl", "bl"):
+        r.setLeft(min(p.x(), r.right() - min_size))
+    if key in ("r", "tr", "br"):
+        r.setRight(max(p.x(), r.left() + min_size))
+    if key in ("t", "tl", "tr"):
+        r.setTop(min(p.y(), r.bottom() - min_size))
+    if key in ("b", "bl", "br"):
+        r.setBottom(max(p.y(), r.top() + min_size))
+    return r
+
+
+def color_to_str(c: QColor) -> str:
+    return QColor(c).name(QColor.NameFormat.HexArgb)
+
+
+def view_scale(item: QGraphicsItem) -> float:
+    sc = item.scene()
+    if sc is None or not sc.views():
+        return 1.0
+    return max(0.05, sc.views()[0].transform().m11())
+
+
+def snap45(v: QPointF) -> QPointF:
+    ang = math.atan2(v.y(), v.x())
+    step = math.pi / 4
+    ang = round(ang / step) * step
+    length = math.hypot(v.x(), v.y())
+    return QPointF(math.cos(ang) * length, math.sin(ang) * length)
+
+
+def qt_line_style(name: str) -> Qt.PenStyle:
+    return {
+        "solid": Qt.PenStyle.SolidLine,
+        "dashed": Qt.PenStyle.DashLine,
+        "dotted": Qt.PenStyle.DotLine,
+    }.get(name, Qt.PenStyle.SolidLine)
+
+
+def apply_item_effects_to_image(img: QImage, effect_list: list[dict]) -> QImage:
+    out = img
+    for spec in effect_list:
+        name = spec.get("name")
+        if name not in effects.EFFECTS:
+            continue
+        kw = {k: v for k, v in spec.items() if k != "name"}
+        if "color" in kw and isinstance(kw["color"], str):
+            kw["color"] = QColor(kw["color"])
+        out, _shift = effects.EFFECTS[name](out, **kw)
+    return out
+
+
+# ------------------------------------------------------------------ Freehand painting helper
+def _sample_polyline(pts: list[QPointF], step: float) -> list[QPointF]:
+    if not pts:
+        return []
+    if len(pts) == 1:
+        return [pts[0]]
+    out = [pts[0]]
+    step = max(1.5, step)
+    for i in range(1, len(pts)):
+        a, b = pts[i - 1], pts[i]
+        dist = math.hypot(b.x() - a.x(), b.y() - a.y())
+        n = max(1, int(dist / step))
+        for k in range(1, n + 1):
+            t = k / n
+            out.append(QPointF(a.x() + (b.x() - a.x()) * t, a.y() + (b.y() - a.y()) * t))
+    return out
+
+
+def paint_freehand_stroke(p: QPainter, pts: list[QPointF], color: QColor, width: float,
+                          texture: str = "smooth", seed: int = 1337) -> None:
+    """Paint a freehand stroke (Smooth, Chalk/Pencil, Spray Paint Fine or Heavy)."""
+    if not pts:
+        return
+    c = QColor(color)
+    w = max(1.0, float(width))
+    if texture == "smooth" or texture not in DRAW_TEXTURES:
+        pen = QPen(c, w)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+        p.setPen(pen)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        if len(pts) == 1:
+            p.setBrush(c)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.drawEllipse(pts[0], w / 2.0, w / 2.0)
+            return
+        path = QPainterPath(pts[0])
+        for i in range(1, len(pts) - 1):
+            mid = (pts[i] + pts[i + 1]) * 0.5
+            path.quadTo(pts[i], mid)
+        path.lineTo(pts[-1])
+        p.drawPath(path)
+        return
+
+    rnd = random.Random(seed)
+    p.setPen(Qt.PenStyle.NoPen)
+    if texture == "chalk":
+        samples = _sample_polyline(pts, max(1.5, w * 0.25))
+        grains = max(6, int(w * 1.4))
+        rad = w * 0.55
+        for pt in samples:
+            for _ in range(grains):
+                ang = rnd.uniform(0, 2 * math.pi)
+                dist = rad * math.sqrt(rnd.random())
+                gx = pt.x() + math.cos(ang) * dist
+                gy = pt.y() + math.sin(ang) * dist
+                gc = QColor(c)
+                gc.setAlpha(int(c.alpha() * rnd.uniform(0.28, 0.78)))
+                p.setBrush(gc)
+                gs = rnd.uniform(0.8, max(1.4, w * 0.22))
+                p.drawEllipse(QPointF(gx, gy), gs, gs)
+        return
+
+    # Spray Paint (Fine or Heavy)
+    heavy = (texture == "spray_heavy")
+    radius = max(8.0, w * (2.2 if heavy else 1.5))
+    dots_per_step = max(14, int(w * (3.2 if heavy else 1.8)))
+    step = max(2.5, w * (0.45 if heavy else 0.35))
+    samples = _sample_polyline(pts, step)
+    for pt in samples:
+        for _ in range(dots_per_step):
+            ang = rnd.uniform(0, 2 * math.pi)
+            # Bias slightly toward center like real aerosol spray
+            dist = radius * (rnd.random() ** 0.75)
+            dx = pt.x() + math.cos(ang) * dist
+            dy = pt.y() + math.sin(ang) * dist
+            dc = QColor(c)
+            falloff = max(0.2, 1.0 - (dist / radius) * 0.65)
+            dc.setAlpha(int(c.alpha() * falloff * rnd.uniform(0.45, 0.95)))
+            p.setBrush(dc)
+            dr = rnd.uniform(0.8, 2.4) if heavy else rnd.uniform(0.5, 1.35)
+            p.drawEllipse(QPointF(dx, dy), dr, dr)
+
+
+class AnnotationItem(QGraphicsItem):
+    """Base class for all editable annotations."""
+
+    kind = "annotation"
+    label = "Annotation"
+    show_outline = True
+    has_text = False
+    is_shape = False
+
+    def __init__(self):
+        super().__init__()
+        self.uid = uuid.uuid4().hex
+        self.stroke = QColor("#E53935")
+        self.fill = QColor(0, 0, 0, 0)
+        self.text_color = QColor("#202124")
+        self.pen_width = 4.0
+        self.font_size = 18
+        self.font_family = "Sans Serif"
+        self.text = ""
+        self.shadow = False
+        self.opacity_value = 1.0
+        self.item_effects: list[dict] = []
+        self.setFlags(QGraphicsItem.GraphicsItemFlag.ItemIsSelectable
+                      | QGraphicsItem.GraphicsItemFlag.ItemIsMovable
+                      | QGraphicsItem.GraphicsItemFlag.ItemSendsGeometryChanges)
+        self.setAcceptHoverEvents(True)
+        self._active_handle: str | None = None
+
+    # ---- geometry API (overridden) -------------------------------------
+    def geometry(self) -> dict:
+        raise NotImplementedError
+
+    def set_geometry(self, d: dict) -> None:
+        raise NotImplementedError
+
+    def content_rect(self) -> QRectF:
+        raise NotImplementedError
+
+    def handles(self) -> dict[str, QPointF]:
+        return {}
+
+    def move_handle(self, key: str, p: QPointF, shift: bool = False) -> None:
+        pass
+
+    def set_drag_geometry(self, a: QPointF, b: QPointF, shift: bool = False) -> None:
+        raise NotImplementedError
+
+    def paint_content(self, p: QPainter) -> None:
+        raise NotImplementedError
+
+    def content_shape(self) -> QPainterPath:
+        path = QPainterPath()
+        m = self.pen_width / 2 + 4
+        path.addRect(self.content_rect().adjusted(-m, -m, m, m))
+        return path
+
+    def extra_margin(self) -> float:
+        m = 10.0 if self.shadow else 0.0
+        if self.item_effects:
+            m += 32.0
+        return m
+
+    # ---- serialisation --------------------------------------------------
+    def to_dict(self) -> dict:
+        d = {
+            "uid": self.uid, "kind": self.kind,
+            "x": float(self.pos().x()), "y": float(self.pos().y()), "z": float(self.zValue()),
+            "stroke": color_to_str(self.stroke), "fill": color_to_str(self.fill),
+            "text_color": color_to_str(self.text_color),
+            "width": float(self.pen_width), "font_size": int(self.font_size),
+            "font_family": self.font_family, "text": self.text,
+            "shadow": bool(self.shadow), "opacity": float(self.opacity_value),
+            "item_effects": [dict(e) for e in self.item_effects],
+        }
+        d.update(self.geometry())
+        return d
+
+    def apply_dict(self, d: dict) -> None:
+        self.prepareGeometryChange()
+        self.uid = d.get("uid", self.uid)
+        self.setPos(float(d.get("x", 0.0)), float(d.get("y", 0.0)))
+        self.setZValue(float(d.get("z", 0.0)))
+        if "stroke" in d:
+            self.stroke = QColor(d["stroke"])
+        if "fill" in d:
+            self.fill = QColor(d["fill"])
+        if "text_color" in d:
+            self.text_color = QColor(d["text_color"])
+        if "width" in d:
+            self.pen_width = float(d["width"])
+        if "font_size" in d:
+            self.font_size = int(d["font_size"])
+        if "font_family" in d:
+            self.font_family = d["font_family"]
+        if "text" in d:
+            self.text = d["text"]
+        if "shadow" in d:
+            self.shadow = bool(d["shadow"])
+        if "opacity" in d:
+            self.opacity_value = max(0.0, min(1.0, float(d["opacity"])))
+        if "item_effects" in d:
+            self.item_effects = [dict(e) for e in d["item_effects"]]
+        self.set_geometry(d)
+        self.update()
+
+    # ---- painting -------------------------------------------------------
+    def _hsize(self) -> float:
+        return HANDLE_PX / view_scale(self)
+
+    def _exporting(self) -> bool:
+        sc = self.scene()
+        return bool(sc is not None and getattr(sc, "exporting", False))
+
+    def boundingRect(self) -> QRectF:
+        m = self.pen_width / 2 + self._hsize() + 4 + self.extra_margin()
+        return self.content_rect().normalized().adjusted(-m, -m, m, m)
+
+    def shape(self) -> QPainterPath:
+        path = self.content_shape()
+        # v3.4: union semantics, so selection handles that overlap the content are
+        # still hittable (odd-even fill would punch them out where they overlap).
+        path.setFillRule(Qt.FillRule.WindingFill)
+        if self.isSelected():
+            hs = self._hsize() * 1.8
+            for pt in self.handles().values():
+                path.addRect(QRectF(pt.x() - hs / 2, pt.y() - hs / 2, hs, hs))
+        return path
+
+    def _render_to_image(self) -> tuple[QImage, QRectF]:
+        m = self.pen_width / 2 + (14.0 if self.shadow else 4.0) + 4.0 + self.extra_margin()
+        r = self.content_rect().normalized().adjusted(-m, -m, m, m)
+        w = max(2, int(math.ceil(r.width())))
+        h = max(2, int(math.ceil(r.height())))
+        img = effects.new_image(w, h)
+        p = QPainter(img)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+        p.translate(-r.left(), -r.top())
+        self._paint_with_optional_shadow(p)
+        p.end()
+        return img, r
+
+    def _paint_with_optional_shadow(self, p: QPainter) -> None:
+        if self.shadow and self.kind not in ("blur", "highlight"):
+            m = self.pen_width / 2 + 12.0 + (self.pen_width * 2.5 if self.kind == "freehand" else 0.0)
+            r = self.content_rect().normalized().adjusted(-m, -m, m, m)
+            w, h = max(2, int(math.ceil(r.width()))), max(2, int(math.ceil(r.height())))
+            buf = effects.new_image(w, h)
+            bp = QPainter(buf)
+            bp.setRenderHint(QPainter.RenderHint.Antialiasing)
+            bp.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+            bp.translate(-r.left(), -r.top())
+            self.paint_content(bp)
+            bp.end()
+            sh = effects._silhouette(buf, QColor(0, 0, 0, 115))
+            sh = effects.gaussian_blur(sh, 5)
+            p.drawImage(QPointF(r.left() + 4, r.top() + 5), sh)
+            p.drawImage(r.topLeft(), buf)
+        else:
+            self.paint_content(p)
+
+    def paint(self, painter: QPainter, option=None, widget=None) -> None:
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+        if self.opacity_value < 0.999 and self.kind != "highlight":
+            painter.setOpacity(painter.opacity() * self.opacity_value)
+        if self.item_effects:
+            raw, r = self._render_to_image()
+            processed = apply_item_effects_to_image(raw, self.item_effects)
+            cx, cy = r.center().x(), r.center().y()
+            target = QRectF(cx - processed.width() / 2.0, cy - processed.height() / 2.0,
+                            processed.width(), processed.height())
+            painter.drawImage(target, processed)
+        else:
+            self._paint_with_optional_shadow(painter)
+        painter.restore()
+        if self.isSelected() and not self._exporting():
+            self.paint_selection(painter)
+
+    def paint_selection(self, p: QPainter) -> None:
+        p.save()
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+        hs = self._hsize()
+        if self.show_outline:
+            pen = QPen(SELECTION_BLUE, 0, Qt.PenStyle.DashLine)
+            p.setPen(pen)
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawRect(self.content_rect().normalized())
+        p.setPen(QPen(SELECTION_BLUE, 0))
+        p.setBrush(QColor("white"))
+        for key, pt in self.handles().items():
+            if key in ("c1", "c2", "tail"):
+                p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+                p.setPen(QPen(CURVE_HANDLE_ORANGE, 0))
+                p.setBrush(QColor("#fff3e0"))
+                p.drawEllipse(QRectF(pt.x() - hs * 0.65, pt.y() - hs * 0.65, hs * 1.3, hs * 1.3))
+                p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+                p.setPen(QPen(SELECTION_BLUE, 0))
+                p.setBrush(QColor("white"))
+            else:
+                p.drawRect(QRectF(pt.x() - hs / 2, pt.y() - hs / 2, hs, hs))
+        p.restore()
+
+    # ---- interaction ----------------------------------------------------
+    def handle_at(self, pos: QPointF) -> str | None:
+        if not self.isSelected():
+            return None
+        hs = self._hsize() * 1.9
+        for key, pt in self.handles().items():
+            if abs(pos.x() - pt.x()) <= hs / 2 and abs(pos.y() - pt.y()) <= hs / 2:
+                return key
+        return None
+
+    def mousePressEvent(self, e):
+        key = self.handle_at(e.pos())
+        if key and e.button() == Qt.MouseButton.LeftButton:
+            self._active_handle = key
+            e.accept()
+            return
+        super().mousePressEvent(e)
+
+    def mouseMoveEvent(self, e):
+        if self._active_handle:
+            self.prepareGeometryChange()
+            self.move_handle(self._active_handle, e.pos(),
+                             bool(e.modifiers() & Qt.KeyboardModifier.ShiftModifier))
+            self.update()
+            return
+        super().mouseMoveEvent(e)
+
+    def mouseReleaseEvent(self, e):
+        if self._active_handle:
+            self._active_handle = None
+            e.accept()
+            return
+        super().mouseReleaseEvent(e)
+
+    def hoverEnterEvent(self, e):
+        sc = self.scene()
+        if sc is not None and hasattr(sc, "on_item_hover_enter"):
+            sc.on_item_hover_enter(self)
+        super().hoverEnterEvent(e)
+
+    def hoverLeaveEvent(self, e):
+        sc = self.scene()
+        if sc is not None and hasattr(sc, "on_item_hover_leave"):
+            sc.on_item_hover_leave(self)
+        super().hoverLeaveEvent(e)
+
+    def hoverMoveEvent(self, e):
+        key = self.handle_at(e.pos())
+        self.setCursor(HANDLE_CURSORS[key] if key else _C.SizeAllCursor)
+        super().hoverMoveEvent(e)
+
+    def make_font(self) -> QFont:
+        f = QFont(self.font_family)
+        f.setPixelSize(max(6, int(self.font_size)))
+        return f
+
+
+# ------------------------------------------------------------------ Freehand (Float Draw)
+class FreehandItem(AnnotationItem):
+    """Movable, editable freehand drawing stroke (Float Draw)."""
+
+    kind = "freehand"
+    label = "Drawing"
+
+    def __init__(self, points: list[QPointF] | None = None):
+        super().__init__()
+        self.points: list[QPointF] = list(points) if points else [QPointF(0, 0), QPointF(60, 20)]
+        self.texture = "smooth"
+        self.seed = random.randint(1, 10_000_000)
+        self.pen_width = 6.0
+
+    def geometry(self):
+        return {
+            "points": [[pt.x(), pt.y()] for pt in self.points],
+            "texture": self.texture,
+            "seed": int(self.seed),
+        }
+
+    def set_geometry(self, d):
+        if "points" in d:
+            self.points = [QPointF(float(p[0]), float(p[1])) for p in d["points"]]
+        if "texture" in d and d["texture"] in DRAW_TEXTURES:
+            self.texture = d["texture"]
+        if "seed" in d:
+            self.seed = int(d["seed"])
+
+    def content_rect(self) -> QRectF:
+        if not self.points:
+            return QRectF(0, 0, 10, 10)
+        xs = [pt.x() for pt in self.points]
+        ys = [pt.y() for pt in self.points]
+        r = QRectF(min(xs), min(ys), max(xs) - min(xs), max(ys) - min(ys))
+        if r.width() < 6:
+            r.adjust(-3, 0, 3, 0)
+        if r.height() < 6:
+            r.adjust(0, -3, 0, 3)
+        return r
+
+    def extra_margin(self) -> float:
+        m = super().extra_margin()
+        if self.texture in ("spray_fine", "spray_heavy"):
+            m += max(12.0, self.pen_width * 2.5)
+        elif self.texture == "chalk":
+            m += self.pen_width
+        return m
+
+    def handles(self):
+        return rect_handle_points(self.content_rect())
+
+    def move_handle(self, key, p, shift=False):
+        old = self.content_rect()
+        new = move_rect_handle(old, key, p, min_size=8.0)
+        sx = new.width() / max(1.0, old.width())
+        sy = new.height() / max(1.0, old.height())
+        self.points = [
+            QPointF(new.left() + (pt.x() - old.left()) * sx,
+                    new.top() + (pt.y() - old.top()) * sy)
+            for pt in self.points
+        ]
+
+    def set_drag_geometry(self, a, b, shift=False):
+        self.points = [QPointF(a), QPointF(b)]
+
+    def content_shape(self):
+        if not self.points:
+            return super().content_shape()
+        path = QPainterPath(self.points[0])
+        for pt in self.points[1:]:
+            path.lineTo(pt)
+        stroker = QPainterPathStroker()
+        pad = self.pen_width * 2.0 if self.texture in ("spray_fine", "spray_heavy") else self.pen_width
+        stroker.setWidth(max(14.0, pad + 8.0))
+        stroker.setCapStyle(Qt.PenCapStyle.RoundCap)
+        return stroker.createStroke(path)
+
+    def paint_content(self, p):
+        paint_freehand_stroke(p, self.points, self.stroke, self.pen_width, self.texture, self.seed)
+
+
+# ------------------------------------------------------------------ Shapes
+class RectItem(AnnotationItem):
+    kind = "rect"
+    label = "Rectangle"
+    is_shape = True
+    has_text = True
+    PAD = 8
+
+    def __init__(self, rect: QRectF | None = None):
+        super().__init__()
+        self.rect = QRectF(rect) if rect is not None else QRectF(0, 0, 120, 80)
+        self.bold = False
+        self.line_style = "solid"     # solid | dashed | dotted (v3.2)
+
+    def geometry(self):
+        r = self.rect
+        return {"rect": [r.x(), r.y(), r.width(), r.height()], "bold": bool(self.bold),
+                "line_style": self.line_style}
+
+    def set_geometry(self, d):
+        if "rect" in d:
+            self.rect = QRectF(*[float(v) for v in d["rect"]])
+        if "bold" in d:
+            self.bold = bool(d["bold"])
+        if d.get("line_style") in LINE_STYLES:
+            self.line_style = d["line_style"]
+
+    def content_rect(self):
+        return QRectF(self.rect)
+
+    def handles(self):
+        return rect_handle_points(self.rect)
+
+    def move_handle(self, key, p, shift=False):
+        self.rect = move_rect_handle(self.rect, key, p)
+
+    def set_drag_geometry(self, a, b, shift=False):
+        if shift:
+            side = max(abs(b.x() - a.x()), abs(b.y() - a.y()))
+            b = QPointF(a.x() + math.copysign(side, b.x() - a.x() or 1),
+                        a.y() + math.copysign(side, b.y() - a.y() or 1))
+        self.rect = QRectF(a, b).normalized()
+
+    def _pen(self):
+        pen = QPen(self.stroke, self.pen_width, qt_line_style(self.line_style))
+        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+        if self.line_style == "dotted":
+            pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        return pen
+
+    def make_font(self) -> QFont:
+        f = super().make_font()
+        f.setBold(self.bold)
+        return f
+
+    def _paint_shape_text(self, p: QPainter):
+        if not self.text:
+            return
+        p.setPen(QPen(self.text_color))
+        p.setFont(self.make_font())
+        opt = QTextOption(Qt.AlignmentFlag.AlignCenter)
+        opt.setWrapMode(QTextOption.WrapMode.WordWrap)
+        p.drawText(self.rect.adjusted(self.PAD, self.PAD, -self.PAD, -self.PAD), self.text, opt)
+
+    def paint_content(self, p):
+        p.setPen(self._pen() if self.pen_width > 0 else Qt.PenStyle.NoPen)
+        p.setBrush(QBrush(self.fill))
+        p.drawRect(self.rect)
+        self._paint_shape_text(p)
+
+
+class RoundedRectItem(RectItem):
+    kind = "rounded_rect"
+    label = "Rounded Rectangle"
+
+    def paint_content(self, p):
+        p.setPen(self._pen() if self.pen_width > 0 else Qt.PenStyle.NoPen)
+        p.setBrush(QBrush(self.fill))
+        rad = min(18.0, self.rect.width() / 4.0, self.rect.height() / 4.0)
+        p.drawRoundedRect(self.rect, rad, rad)
+        self._paint_shape_text(p)
+
+
+class EllipseItem(RectItem):
+    kind = "ellipse"
+    label = "Ellipse"
+
+    def content_shape(self):
+        path = QPainterPath()
+        m = self.pen_width / 2 + 4
+        path.addEllipse(self.rect.adjusted(-m, -m, m, m))
+        return path
+
+    def paint_content(self, p):
+        p.setPen(self._pen() if self.pen_width > 0 else Qt.PenStyle.NoPen)
+        p.setBrush(QBrush(self.fill))
+        p.drawEllipse(self.rect)
+        self._paint_shape_text(p)
+
+
+class DiamondItem(RectItem):
+    kind = "diamond"
+    label = "Diamond"
+
+    def _poly(self) -> QPolygonF:
+        r = self.rect
+        c = r.center()
+        return QPolygonF([
+            QPointF(c.x(), r.top()), QPointF(r.right(), c.y()),
+            QPointF(c.x(), r.bottom()), QPointF(r.left(), c.y()),
+        ])
+
+    def content_shape(self):
+        path = QPainterPath()
+        path.addPolygon(self._poly())
+        path.closeSubpath()
+        stroker = QPainterPathStroker()
+        stroker.setWidth(self.pen_width + 6)
+        return path.united(stroker.createStroke(path))
+
+    def paint_content(self, p):
+        p.setPen(self._pen() if self.pen_width > 0 else Qt.PenStyle.NoPen)
+        p.setBrush(QBrush(self.fill))
+        p.drawPolygon(self._poly())
+        self._paint_shape_text(p)
+
+
+class TriangleItem(RectItem):
+    kind = "triangle"
+    label = "Triangle"
+
+    def _poly(self) -> QPolygonF:
+        r = self.rect
+        return QPolygonF([
+            QPointF(r.center().x(), r.top()),
+            r.bottomRight(),
+            r.bottomLeft(),
+        ])
+
+    def content_shape(self):
+        path = QPainterPath()
+        path.addPolygon(self._poly())
+        path.closeSubpath()
+        stroker = QPainterPathStroker()
+        stroker.setWidth(self.pen_width + 6)
+        return path.united(stroker.createStroke(path))
+
+    def paint_content(self, p):
+        p.setPen(self._pen() if self.pen_width > 0 else Qt.PenStyle.NoPen)
+        p.setBrush(QBrush(self.fill))
+        p.drawPolygon(self._poly())
+        self._paint_shape_text(p)
+
+
+class CalloutItem(RectItem):
+    """Speech callout supporting Rounded, Rectangle, Circle & Oval styles + draggable tail."""
+
+    kind = "callout"
+    label = "Callout"
+    has_text = True
+    PAD = 10
+
+    def __init__(self, rect=None):
+        super().__init__(rect if rect is not None else QRectF(0, 0, 200, 88))
+        self.text = "Callout"
+        self.fill = QColor("#FFFFFF")
+        self.pen_width = 3.0
+        self.callout_style = "rounded"
+        self.tail = QPointF(self.rect.left() + self.rect.width() * 0.25, self.rect.bottom() + 45)
+
+    def geometry(self):
+        d = super().geometry()
+        d["tail"] = [self.tail.x(), self.tail.y()]
+        d["callout_style"] = self.callout_style
+        return d
+
+    def set_geometry(self, d):
+        super().set_geometry(d)
+        if "callout_style" in d and d["callout_style"] in CALLOUT_STYLES:
+            self.callout_style = d["callout_style"]
+        if "tail" in d:
+            self.tail = QPointF(float(d["tail"][0]), float(d["tail"][1]))
+        else:
+            r = self.rect
+            self.tail = QPointF(r.left() + r.width() * 0.25, r.bottom() + max(30.0, r.height() * 0.5))
+
+    def set_drag_geometry(self, a, b, shift=False):
+        super().set_drag_geometry(a, b, shift)
+        r = self.rect
+        self.tail = QPointF(r.left() + r.width() * 0.25, r.bottom() + max(30.0, r.height() * 0.6))
+
+    def content_rect(self):
+        return QRectF(self.rect).united(QRectF(self.tail, self.tail).adjusted(-1, -1, 1, 1))
+
+    def handles(self):
+        h = rect_handle_points(self.rect)
+        h["tail"] = QPointF(self.tail)
+        return h
+
+    def move_handle(self, key, p, shift=False):
+        if key == "tail":
+            self.tail = QPointF(p)
+        else:
+            self.rect = move_rect_handle(self.rect, key, p, min_size=30)
+
+    def _body_rect(self) -> QRectF:
+        r = QRectF(self.rect)
+        if self.callout_style == "circle":
+            side = min(r.width(), r.height())
+            c = r.center()
+            return QRectF(c.x() - side / 2.0, c.y() - side / 2.0, side, side)
+        return r
+
+    def bubble_path(self) -> QPainterPath:
+        r = self._body_rect()
+        body = QPainterPath()
+        if self.callout_style in ("circle", "oval"):
+            body.addEllipse(r)
+        elif self.callout_style == "rect":
+            body.addRect(r)
+        else:
+            radius = min(14.0, r.width() / 4, r.height() / 4)
+            body.addRoundedRect(r, radius, radius)
+        t = self.tail
+        if body.contains(t):
+            return body
+        c = r.center()
+        dx, dy = t.x() - c.x(), t.y() - c.y()
+        if self.callout_style in ("circle", "oval"):
+            # Anchor tail base symmetrically inside the ellipse pointing toward t
+            ang = math.atan2(dy, dx)
+            rx, ry = max(4.0, r.width() * 0.42), max(4.0, r.height() * 0.42)
+            spread = 0.24
+            a = QPointF(c.x() + math.cos(ang - spread) * rx, c.y() + math.sin(ang - spread) * ry)
+            b = QPointF(c.x() + math.cos(ang + spread) * rx, c.y() + math.sin(ang + spread) * ry)
+        else:
+            if abs(dy) * r.width() >= abs(dx) * r.height():
+                bw = min(28.0, r.width() / 3)
+                x = min(max(t.x(), r.left() + bw), r.right() - bw)
+                y = r.bottom() - 1 if dy > 0 else r.top() + 1
+                a, b = QPointF(x - bw / 2, y), QPointF(x + bw / 2, y)
+            else:
+                bh = min(28.0, r.height() / 3)
+                y = min(max(t.y(), r.top() + bh), r.bottom() - bh)
+                x = r.right() - 1 if dx > 0 else r.left() + 1
+                a, b = QPointF(x, y - bh / 2), QPointF(x, y + bh / 2)
+        tri = QPainterPath()
+        tri.addPolygon(QPolygonF([a, t, b]))
+        tri.closeSubpath()
+        return body.united(tri).simplified()
+
+    def content_shape(self):
+        stroker = QPainterPathStroker()
+        stroker.setWidth(self.pen_width + 6)
+        path = self.bubble_path()
+        return path.united(stroker.createStroke(path))
+
+    def paint_content(self, p):
+        pen = QPen(self.stroke, self.pen_width)
+        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+        p.setPen(pen if self.pen_width > 0 else Qt.PenStyle.NoPen)
+        p.setBrush(QBrush(self.fill))
+        p.drawPath(self.bubble_path())
+        p.setPen(QPen(self.text_color))
+        p.setFont(self.make_font())
+        opt = QTextOption(Qt.AlignmentFlag.AlignCenter)
+        opt.setWrapMode(QTextOption.WrapMode.WordWrap)
+        br = self._body_rect()
+        pad = self.PAD + (min(br.width(), br.height()) * 0.08 if self.callout_style in ("circle", "oval") else 0)
+        p.drawText(br.adjusted(pad, pad, -pad, -pad), self.text, opt)
+
+
+# ------------------------------------------------------------------ Highlight
+class HighlightItem(RectItem):
+    kind = "highlight"
+    label = "Highlighter"
+    is_shape = False
+    has_text = False
+
+    def __init__(self, rect=None):
+        super().__init__(rect)
+        self.fill = QColor(255, 235, 59, 255)
+        self.opacity_value = 0.45
+        self.pen_width = 0
+
+    def paint_content(self, p):
+        p.save()
+        p.setOpacity(p.opacity() * self.opacity_value)
+        p.setCompositionMode(QPainter.CompositionMode.CompositionMode_Multiply)
+        c = QColor(self.fill)
+        c.setAlpha(255)
+        p.fillRect(self.rect, c)
+        p.restore()
+
+
+# ------------------------------------------------------------------ Text
+class TextItem(RectItem):
+    kind = "text"
+    label = "Text"
+    has_text = True
+    is_shape = False
+    PAD = 6
+
+    def __init__(self, rect=None):
+        super().__init__(rect if rect is not None else QRectF(0, 0, 220, 52))
+        self.text = "Text"
+        self.pen_width = 0
+        self.text_color = QColor("#E53935")
+        self.bold = False
+        self.italic = False
+        self.underline = False
+        self.outline_enabled = False
+        self.outline_color = QColor("#FFFFFF")
+        self.outline_width = 2.0
+
+    def geometry(self):
+        d = super().geometry()
+        d.update({
+            "bold": bool(self.bold),
+            "italic": bool(self.italic),
+            "underline": bool(self.underline),
+            "outline_enabled": bool(self.outline_enabled),
+            "outline_color": color_to_str(self.outline_color),
+            "outline_width": float(self.outline_width),
+        })
+        return d
+
+    def set_geometry(self, d):
+        super().set_geometry(d)
+        if "bold" in d:
+            self.bold = bool(d["bold"])
+        if "italic" in d:
+            self.italic = bool(d["italic"])
+        if "underline" in d:
+            self.underline = bool(d["underline"])
+        if "outline_enabled" in d:
+            self.outline_enabled = bool(d["outline_enabled"])
+        if "outline_color" in d:
+            self.outline_color = QColor(d["outline_color"])
+        if "outline_width" in d:
+            self.outline_width = float(d["outline_width"])
+
+    def make_font(self) -> QFont:
+        f = super().make_font()
+        f.setBold(self.bold)
+        f.setItalic(self.italic)
+        f.setUnderline(self.underline)
+        return f
+
+    def _draw_outlined_text(self, p: QPainter, inner: QRectF, f: QFont):
+        fm = QFontMetricsF(f)
+        lines = self.text.splitlines() or [""]
+        lh = fm.lineSpacing()
+        total_h = lh * len(lines)
+        y = inner.top() + max(0.0, (inner.height() - total_h) / 2.0) + fm.ascent()
+        path = QPainterPath()
+        for line in lines:
+            path.addText(QPointF(inner.left(), y), f, line)
+            y += lh
+        pen = QPen(self.outline_color, max(1.0, self.outline_width * 2.0))
+        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+        p.setPen(pen)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawPath(path)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(self.text_color)
+        p.drawPath(path)
+        if self.underline:
+            p.setPen(QPen(self.text_color, max(1.0, self.font_size / 14.0)))
+            uy = inner.top() + max(0.0, (inner.height() - total_h) / 2.0) + fm.ascent() + fm.underlinePos()
+            for line in lines:
+                w = fm.horizontalAdvance(line)
+                p.drawLine(QPointF(inner.left(), uy), QPointF(inner.left() + w, uy))
+                uy += lh
+
+    def paint_content(self, p):
+        if self.fill.alpha() > 0:
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(self.fill)
+            p.drawRoundedRect(self.rect, 6, 6)
+        f = self.make_font()
+        inner = self.rect.adjusted(self.PAD, self.PAD, -self.PAD, -self.PAD)
+        if self.outline_enabled:
+            self._draw_outlined_text(p, inner, f)
+        else:
+            p.setPen(QPen(self.text_color))
+            p.setFont(f)
+            opt = QTextOption(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+            opt.setWrapMode(QTextOption.WrapMode.WordWrap)
+            p.drawText(inner, self.text, opt)
+
+
+# ------------------------------------------------------------------ Step badge
+class StepItem(RectItem):
+    kind = "step"
+    label = "Step"
+    has_text = True
+    is_shape = False
+
+    def __init__(self, rect=None, number: int = 1):
+        super().__init__(rect if rect is not None else QRectF(0, 0, 38, 38))
+        self.number = number
+        self.text = str(number)
+        self.stroke = QColor("#FFFFFF")    # border color
+        self.fill = QColor("#E53935")      # badge fill color
+        self.text_color = QColor("#FFFFFF")
+        self.pen_width = 2.0
+        self.step_shape = "circle"
+        self.font_size = 20
+        self.bold = True
+
+    def geometry(self):
+        d = super().geometry()
+        d["number"] = int(self.number)
+        d["step_shape"] = self.step_shape
+        return d
+
+    def set_geometry(self, d):
+        super().set_geometry(d)
+        if "number" in d:
+            self.number = int(d["number"])
+            if "text" not in d:
+                self.text = str(self.number)
+        if "step_shape" in d and d["step_shape"] in STEP_SHAPES:
+            self.step_shape = d["step_shape"]
+
+    def move_handle(self, key, p, shift=False):
+        r = move_rect_handle(self.rect, key, p, min_size=18)
+        side = max(r.width(), r.height()) if key in ("tl", "tr", "bl", "br") else (
+            r.width() if key in ("l", "r") else r.height())
+        if key in ("tl", "l", "bl"):
+            r.setLeft(r.right() - side)
+        else:
+            r.setRight(r.left() + side)
+        if key in ("tl", "t", "tr"):
+            r.setTop(r.bottom() - side)
+        else:
+            r.setBottom(r.top() + side)
+        self.rect = r
+
+    def set_drag_geometry(self, a, b, shift=False):
+        super().set_drag_geometry(a, b, True)
+
+    def _shape_path(self) -> QPainterPath:
+        r = self.rect
+        c = r.center()
+        path = QPainterPath()
+        if self.step_shape == "square":
+            path.addRect(r)
+        elif self.step_shape == "rounded_square":
+            rad = min(10.0, r.width() * 0.22)
+            path.addRoundedRect(r, rad, rad)
+        elif self.step_shape == "diamond":
+            path.addPolygon(QPolygonF([
+                QPointF(c.x(), r.top()), QPointF(r.right(), c.y()),
+                QPointF(c.x(), r.bottom()), QPointF(r.left(), c.y()),
+            ]))
+            path.closeSubpath()
+        elif self.step_shape == "hexagon":
+            rx, ry = r.width() / 2.0, r.height() / 2.0
+            pts = [QPointF(c.x() + rx * math.cos(math.radians(60 * i - 30)),
+                           c.y() + ry * math.sin(math.radians(60 * i - 30))) for i in range(6)]
+            path.addPolygon(QPolygonF(pts))
+            path.closeSubpath()
+        else:
+            path.addEllipse(r)
+        return path
+
+    def content_shape(self):
+        path = self._shape_path()
+        stroker = QPainterPathStroker()
+        stroker.setWidth(max(4.0, self.pen_width + 4.0))
+        return path.united(stroker.createStroke(path))
+
+    def paint_content(self, p):
+        bg = self.fill if self.fill.alpha() > 0 else QColor("#E53935")
+        p.setPen(QPen(self.stroke, self.pen_width) if self.pen_width > 0 else Qt.PenStyle.NoPen)
+        p.setBrush(bg)
+        p.drawPath(self._shape_path())
+        f = QFont(self.font_family)
+        f.setBold(bool(self.bold))
+        display = self.text
+        px = max(8, int(self.font_size))
+        if len(display) > 2:
+            px = max(8, int(min(px, self.rect.width() * 0.72 / max(1, len(display) * 0.55))))
+        f.setPixelSize(px)
+        p.setFont(f)
+        p.setPen(self.text_color)
+        p.drawText(self.rect, int(Qt.AlignmentFlag.AlignCenter), display)
+
+
+# ------------------------------------------------------------------ Blur
+class BlurItem(RectItem):
+    """Live Gaussian / Pixelate / Box blur of the underlying base image area."""
+
+    kind = "blur"
+    label = "Blur"
+    is_shape = False
+    has_text = False
+
+    def __init__(self, rect=None):
+        super().__init__(rect)
+        self.mode = "gaussian"
+        self.strength = 10
+        self.pen_width = 0
+        self._cache_key = None
+        self._cache_img = None
+
+    def geometry(self):
+        d = super().geometry()
+        d["mode"] = self.mode
+        d["strength"] = int(self.strength)
+        return d
+
+    def set_geometry(self, d):
+        super().set_geometry(d)
+        if "mode" in d:
+            m = d["mode"]
+            if m == "blur":
+                m = "gaussian"
+            self.mode = m if m in BLUR_MODES else "gaussian"
+        if "strength" in d:
+            self.strength = int(d["strength"])
+        self._cache_key = None
+
+    def processed_region(self):
+        sc = self.scene()
+        base = getattr(sc, "base_image", None) if sc is not None else None
+        if base is None:
+            return None, None
+        srect = self.mapRectToScene(self.rect).toAlignedRect().intersected(
+            QRect(0, 0, base.width(), base.height()))
+        if srect.isEmpty():
+            return None, None
+        key = (base.cacheKey(), srect.x(), srect.y(), srect.width(), srect.height(),
+               self.mode, self.strength)
+        if key != self._cache_key:
+            region = base.copy(srect)
+            if self.mode == "pixelate":
+                self._cache_img = effects.pixelate(region, self.strength)
+            elif self.mode == "box":
+                self._cache_img = effects.box_blur(region, self.strength)
+            else:
+                self._cache_img = effects.gaussian_blur(region, self.strength)
+            self._cache_key = key
+        return srect, self._cache_img
+
+    def paint_content(self, p):
+        srect, img = self.processed_region()
+        if img is None:
+            p.setPen(QPen(QColor(120, 120, 120), 0, Qt.PenStyle.DashLine))
+            p.drawRect(self.rect)
+            return
+        target = self.mapRectFromScene(QRectF(srect))
+        p.drawImage(target, img)
+
+
+# ------------------------------------------------------------------ Pasted Image Layer
+class ImageItem(RectItem):
+    """Movable, resizable image layer (preserves full alpha).
+
+    Used for pasted marquee regions, built-in stamps and imported images (v3.4).
+    Supports non-destructive recoloring (tint_color), opacity and shadow.
+    """
+
+    kind = "image"
+    label = "Image"
+    is_shape = False
+    has_text = False
+
+    def __init__(self, image: QImage | None = None):
+        self._image = effects.to_argb(image) if image is not None else effects.new_image(64, 64)
+        super().__init__(QRectF(0, 0, self._image.width(), self._image.height()))
+        self.pen_width = 0
+        self.tint_color: str | None = None
+        self.stamp_id: str | None = None
+        self.lock_aspect = False
+        self._tint_cache: tuple[str, QImage] | None = None
+
+    # ---- v3.4 image properties -----------------------------------------
+    @property
+    def source_image(self) -> QImage:
+        return self._image
+
+    def display_image(self) -> QImage:
+        if not self.tint_color:
+            return self._image
+        if self._tint_cache is None or self._tint_cache[0] != self.tint_color:
+            from .stamps import tint_image
+            self._tint_cache = (self.tint_color, tint_image(self._image, self.tint_color))
+        return self._tint_cache[1]
+
+    def geometry(self):
+        d = super().geometry()
+        ba = QByteArray()
+        buf = QBuffer(ba)
+        buf.open(QIODevice.OpenModeFlag.WriteOnly)
+        self._image.save(buf, "PNG")
+        d["image_b64"] = base64.b64encode(bytes(ba)).decode("ascii")
+        d["tint_color"] = self.tint_color
+        d["opacity_pct"] = int(round(self.opacity_value * 100))
+        d["stamp_id"] = self.stamp_id
+        d["lock_aspect"] = bool(self.lock_aspect)
+        return d
+
+    def set_geometry(self, d):
+        super().set_geometry(d)
+        if "image_b64" in d:
+            raw = base64.b64decode(d["image_b64"])
+            img = QImage()
+            img.loadFromData(raw, "PNG")
+            self._image = effects.to_argb(img)
+            self._tint_cache = None
+        if "tint_color" in d:
+            tc = d["tint_color"]
+            self.tint_color = str(tc) if tc else None
+            self._tint_cache = None
+        if "opacity_pct" in d and "opacity" not in d:
+            self.opacity_value = max(0.0, min(1.0, float(d["opacity_pct"]) / 100.0))
+        if "stamp_id" in d:
+            self.stamp_id = d["stamp_id"]
+        if "lock_aspect" in d:
+            self.lock_aspect = bool(d["lock_aspect"])
+
+    def move_handle(self, key, p, shift=False):
+        old = QRectF(self.rect)
+        new = move_rect_handle(old, key, p)
+        if self.lock_aspect or shift:
+            ratio = old.width() / max(1e-6, old.height())
+            if key in ("l", "r"):
+                h = new.width() / ratio
+                cy = old.center().y()
+                new = QRectF(new.left(), cy - h / 2.0, new.width(), h)
+            elif key in ("t", "b"):
+                w = new.height() * ratio
+                cx = old.center().x()
+                new = QRectF(cx - w / 2.0, new.top(), w, new.height())
+            else:
+                if abs(new.width() / max(1e-6, old.width()) - 1) >= abs(new.height() / max(1e-6, old.height()) - 1):
+                    w = new.width(); h = w / ratio
+                else:
+                    h = new.height(); w = h * ratio
+                left = old.right() - w if key in ("tl", "bl") else old.left()
+                top = old.bottom() - h if key in ("tl", "tr") else old.top()
+                new = QRectF(left, top, w, h)
+        self.rect = new
+
+    def paint_content(self, p):
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+        p.drawImage(self.rect, self.display_image())
+
+
+# ------------------------------------------------------------------ Line & Arrow
+class LineItem(AnnotationItem):
+    kind = "line"
+    label = "Line"
+    show_outline = False
+
+    def __init__(self, p1: QPointF | None = None, p2: QPointF | None = None):
+        super().__init__()
+        self.p1 = QPointF(p1) if p1 is not None else QPointF(0, 0)
+        self.p2 = QPointF(p2) if p2 is not None else QPointF(120, 0)
+        self.line_style = "solid"
+        self.start_cap = "none"
+        self.end_cap = "none"
+        self.curved = False
+        self.ctrl1 = QPointF(40, -30)
+        self.ctrl2 = QPointF(80, 30)
+
+    def _default_controls(self) -> tuple[QPointF, QPointF]:
+        dx, dy = self.p2.x() - self.p1.x(), self.p2.y() - self.p1.y()
+        length = max(1.0, math.hypot(dx, dy))
+        nx, ny = -dy / length, dx / length
+        off = min(60.0, max(24.0, length * 0.25))
+        c1 = QPointF(self.p1.x() + dx / 3.0 + nx * off, self.p1.y() + dy / 3.0 + ny * off)
+        c2 = QPointF(self.p1.x() + 2.0 * dx / 3.0 - nx * off, self.p1.y() + 2.0 * dy / 3.0 - ny * off)
+        return c1, c2
+
+    def geometry(self):
+        return {
+            "p1": [self.p1.x(), self.p1.y()],
+            "p2": [self.p2.x(), self.p2.y()],
+            "line_style": self.line_style,
+            "start_cap": self.start_cap,
+            "end_cap": self.end_cap,
+            "curved": bool(self.curved),
+            "ctrl1": [self.ctrl1.x(), self.ctrl1.y()],
+            "ctrl2": [self.ctrl2.x(), self.ctrl2.y()],
+        }
+
+    def set_geometry(self, d):
+        if "p1" in d:
+            self.p1 = QPointF(float(d["p1"][0]), float(d["p1"][1]))
+        if "p2" in d:
+            self.p2 = QPointF(float(d["p2"][0]), float(d["p2"][1]))
+        if "line_style" in d and d["line_style"] in LINE_STYLES:
+            self.line_style = d["line_style"]
+        if "start_cap" in d and d["start_cap"] in ARROW_CAPS:
+            self.start_cap = d["start_cap"]
+        if "end_cap" in d and d["end_cap"] in ARROW_CAPS:
+            self.end_cap = d["end_cap"]
+        was_curved = self.curved
+        if "curved" in d:
+            self.curved = bool(d["curved"])
+        if "ctrl1" in d:
+            self.ctrl1 = QPointF(float(d["ctrl1"][0]), float(d["ctrl1"][1]))
+        if "ctrl2" in d:
+            self.ctrl2 = QPointF(float(d["ctrl2"][0]), float(d["ctrl2"][1]))
+        if self.curved and not was_curved and "ctrl1" not in d and "ctrl2" not in d:
+            self.ctrl1, self.ctrl2 = self._default_controls()
+
+    def curve_path(self) -> QPainterPath:
+        path = QPainterPath(self.p1)
+        if self.curved:
+            path.cubicTo(self.ctrl1, self.ctrl2, self.p2)
+        else:
+            path.lineTo(self.p2)
+        return path
+
+    def content_rect(self):
+        r = QRectF(self.p1, self.p2).normalized()
+        if self.curved:
+            r = r.united(QRectF(self.ctrl1, self.ctrl2).normalized())
+        return r
+
+    def handles(self):
+        h = {"p1": QPointF(self.p1), "p2": QPointF(self.p2)}
+        if self.curved:
+            h["c1"] = QPointF(self.ctrl1)
+            h["c2"] = QPointF(self.ctrl2)
+        return h
+
+    def move_handle(self, key, p, shift=False):
+        if key == "c1":
+            self.ctrl1 = QPointF(p)
+            return
+        if key == "c2":
+            self.ctrl2 = QPointF(p)
+            return
+        other = self.p2 if key == "p1" else self.p1
+        if shift:
+            p = other + snap45(p - other)
+        if key == "p1":
+            self.p1 = QPointF(p)
+        else:
+            self.p2 = QPointF(p)
+
+    def set_drag_geometry(self, a, b, shift=False):
+        self.p1 = QPointF(a)
+        self.p2 = QPointF(a + snap45(b - a)) if shift else QPointF(b)
+        self.ctrl1, self.ctrl2 = self._default_controls()
+
+    def content_shape(self):
+        stroker = QPainterPathStroker()
+        stroker.setWidth(max(14.0, self.pen_width + 10))
+        stroker.setCapStyle(Qt.PenCapStyle.RoundCap)
+        return stroker.createStroke(self.curve_path())
+
+    def _pen(self):
+        pen = QPen(self.stroke, self.pen_width, qt_line_style(self.line_style))
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+        return pen
+
+    def head_len(self) -> float:
+        return max(14.0, self.pen_width * 3.6)
+
+    def extra_margin(self):
+        return super().extra_margin() + self.head_len() + 6.0
+
+    def _tangent(self, at_end: bool) -> tuple[float, float]:
+        if at_end:
+            ref = self.ctrl2 if self.curved else self.p1
+            dx, dy = self.p2.x() - ref.x(), self.p2.y() - ref.y()
+            if math.hypot(dx, dy) < 1e-3:
+                dx, dy = self.p2.x() - self.p1.x(), self.p2.y() - self.p1.y()
+        else:
+            ref = self.ctrl1 if self.curved else self.p2
+            dx, dy = self.p1.x() - ref.x(), self.p1.y() - ref.y()
+            if math.hypot(dx, dy) < 1e-3:
+                dx, dy = self.p1.x() - self.p2.x(), self.p1.y() - self.p2.y()
+        length = math.hypot(dx, dy)
+        return (dx / length, dy / length) if length > 1e-3 else (1.0, 0.0)
+
+    def _draw_cap(self, p: QPainter, tip: QPointF, ux: float, uy: float, style: str):
+        if style == "none":
+            return
+        hl = self.head_len()
+        hw = hl * 0.55
+        base = QPointF(tip.x() - ux * hl, tip.y() - uy * hl)
+        left = QPointF(base.x() - uy * hw, base.y() + ux * hw)
+        right = QPointF(base.x() + uy * hw, base.y() - ux * hw)
+        solid_pen = QPen(self.stroke, max(1.5, self.pen_width * 0.9))
+        solid_pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        solid_pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+        if style == "open":
+            p.setPen(solid_pen)
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawPolyline(QPolygonF([left, tip, right]))
+        elif style == "filled":
+            p.setPen(QPen(self.stroke, 1))
+            p.setBrush(self.stroke)
+            p.drawPolygon(QPolygonF([tip, left, right]))
+        elif style == "stealth":
+            notch = QPointF(tip.x() - ux * hl * 0.65, tip.y() - uy * hl * 0.65)
+            p.setPen(QPen(self.stroke, 1))
+            p.setBrush(self.stroke)
+            p.drawPolygon(QPolygonF([tip, left, notch, right]))
+        elif style == "circle":
+            r = hl * 0.36
+            p.setPen(QPen(self.stroke, 1))
+            p.setBrush(self.stroke)
+            p.drawEllipse(tip, r, r)
+        elif style == "diamond":
+            r = hl * 0.45
+            mid = QPointF(tip.x() - ux * r, tip.y() - uy * r)
+            back = QPointF(tip.x() - ux * 2 * r, tip.y() - uy * 2 * r)
+            l = QPointF(mid.x() - uy * r * 0.7, mid.y() + ux * r * 0.7)
+            rr = QPointF(mid.x() + uy * r * 0.7, mid.y() - ux * r * 0.7)
+            p.setPen(QPen(self.stroke, 1))
+            p.setBrush(self.stroke)
+            p.drawPolygon(QPolygonF([tip, l, back, rr]))
+        elif style == "square":
+            r = hl * 0.34
+            c = tip
+            pts = [
+                QPointF(c.x() + ux * r - uy * r, c.y() + uy * r + ux * r),
+                QPointF(c.x() + ux * r + uy * r, c.y() + uy * r - ux * r),
+                QPointF(c.x() - ux * r + uy * r, c.y() - uy * r - ux * r),
+                QPointF(c.x() - ux * r - uy * r, c.y() - uy * r + ux * r),
+            ]
+            p.setPen(QPen(self.stroke, 1))
+            p.setBrush(self.stroke)
+            p.drawPolygon(QPolygonF(pts))
+
+    def paint_content(self, p):
+        p.setPen(self._pen())
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawPath(self.curve_path())
+        if self.start_cap != "none":
+            ux, uy = self._tangent(at_end=False)
+            self._draw_cap(p, self.p1, ux, uy, self.start_cap)
+        if self.end_cap != "none":
+            ux, uy = self._tangent(at_end=True)
+            self._draw_cap(p, self.p2, ux, uy, self.end_cap)
+
+    def paint_selection(self, p: QPainter) -> None:
+        if self.curved:
+            p.save()
+            guide = QPen(CURVE_HANDLE_ORANGE, 0, Qt.PenStyle.DotLine)
+            p.setPen(guide)
+            p.drawLine(self.p1, self.ctrl1)
+            p.drawLine(self.p2, self.ctrl2)
+            p.restore()
+        super().paint_selection(p)
+
+
+class ArrowItem(LineItem):
+    kind = "arrow"
+    label = "Arrow"
+
+    def __init__(self, p1: QPointF | None = None, p2: QPointF | None = None):
+        super().__init__(p1, p2)
+        self.end_cap = "filled"
+
+
+KINDS: dict[str, type[AnnotationItem]] = {
+    cls.kind: cls for cls in (
+        ArrowItem, LineItem, FreehandItem, RectItem, RoundedRectItem, EllipseItem,
+        DiamondItem, TriangleItem, CalloutItem, HighlightItem,
+        TextItem, StepItem, BlurItem, ImageItem,
+    )
+}
+
+
+def item_from_dict(d: dict) -> AnnotationItem:
+    cls = KINDS[d["kind"]]
+    item = cls()
+    item.apply_dict(d)
+    return item

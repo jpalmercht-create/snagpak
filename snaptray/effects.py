@@ -1,0 +1,531 @@
+"""Pure image operations used by the editor (no widgets).
+
+Every function takes and returns QImage objects in ARGB32 premultiplied
+format so results can be composited, copied and flattened with full alpha.
+"""
+from __future__ import annotations
+
+import math
+import random
+from collections import deque
+
+from PIL import Image, ImageEnhance, ImageFilter, ImageOps
+from PyQt6.QtCore import QPoint, QPointF, QRect, Qt
+from PyQt6.QtGui import QColor, QImage, QPainter, QPainterPath, QPolygonF
+
+FMT = QImage.Format.Format_ARGB32_Premultiplied
+
+
+def to_argb(img: QImage) -> QImage:
+    if img.format() == FMT:
+        return img
+    return img.convertToFormat(FMT)
+
+
+def new_image(w: int, h: int, fill: QColor | None = None) -> QImage:
+    img = QImage(max(1, int(w)), max(1, int(h)), FMT)
+    img.fill(fill if fill is not None else QColor(0, 0, 0, 0))
+    return img
+
+
+def qimage_to_pil(img: QImage) -> Image.Image:
+    """Convert QImage to an un-premultiplied RGBA Pillow Image."""
+    rgba = img.convertToFormat(QImage.Format.Format_RGBA8888)
+    w, h = rgba.width(), rgba.height()
+    ptr = rgba.constBits()
+    ptr.setsize(rgba.sizeInBytes())
+    return Image.frombytes("RGBA", (w, h), bytes(ptr), "raw", "RGBA", rgba.bytesPerLine(), 1)
+
+
+def pil_to_qimage(pil_img: Image.Image) -> QImage:
+    """Convert a Pillow Image to ARGB32_Premultiplied QImage."""
+    rgba = pil_img.convert("RGBA")
+    data = rgba.tobytes("raw", "RGBA")
+    qimg = QImage(data, rgba.width, rgba.height, rgba.width * 4, QImage.Format.Format_RGBA8888)
+    return to_argb(qimg.copy())
+
+
+# ------------------------------------------------------------------ blur styles
+def pixelate(img: QImage, block: int) -> QImage:
+    """Mosaic the image using square blocks of *block* pixels."""
+    block = max(2, int(block))
+    w, h = img.width(), img.height()
+    small = img.scaled(max(1, w // block), max(1, h // block),
+                       Qt.AspectRatioMode.IgnoreAspectRatio,
+                       Qt.TransformationMode.SmoothTransformation)
+    return to_argb(small.scaled(w, h, Qt.AspectRatioMode.IgnoreAspectRatio,
+                                Qt.TransformationMode.FastTransformation))
+
+
+def gaussian_blur(img: QImage, radius: int) -> QImage:
+    """True Gaussian blur via Pillow, preserving alpha."""
+    radius = max(1, int(radius))
+    pil = qimage_to_pil(img)
+    return pil_to_qimage(pil.filter(ImageFilter.GaussianBlur(radius=radius * 0.6)))
+
+
+def box_blur(img: QImage, radius: int) -> QImage:
+    """Box blur via Pillow, preserving alpha."""
+    radius = max(1, int(radius))
+    pil = qimage_to_pil(img)
+    return pil_to_qimage(pil.filter(ImageFilter.BoxBlur(radius=max(1, int(radius * 0.5)))))
+
+
+def blur(img: QImage, radius: int) -> QImage:
+    """Backwards-compatible alias for Gaussian blur."""
+    return gaussian_blur(img, radius)
+
+
+# ------------------------------------------------------------------ canvas / flood fill
+def expand_canvas(img: QImage, rect: QRect, fill: QColor | None = None) -> QImage:
+    """Return a new image covering *rect* (in the old image's coordinates).
+
+    Default fill for newly exposed area is transparent (0, 0, 0, 0).
+    """
+    out = new_image(rect.width(), rect.height(), fill if fill is not None else QColor(0, 0, 0, 0))
+    p = QPainter(out)
+    p.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
+    p.drawImage(QPoint(-rect.left(), -rect.top()), img)
+    p.end()
+    return out
+
+
+def anchored_rect(w: int, h: int, new_w: int, new_h: int, anchor: tuple[float, float]) -> QRect:
+    """Rect (in old coordinates) for resizing a w x h canvas to new_w x new_h."""
+    ax, ay = anchor
+    left = int(round((w - new_w) * ax))
+    top = int(round((h - new_h) * ay))
+    return QRect(left, top, int(new_w), int(new_h))
+
+
+def flood_fill(img: QImage, x: int, y: int, fill_color: QColor, tolerance: int = 24) -> QImage:
+    """RGBA scanline flood-fill that works on both colored and transparent regions."""
+    w, h = img.width(), img.height()
+    if not (0 <= x < w and 0 <= y < h):
+        return to_argb(img.copy())
+    pil = qimage_to_pil(img)
+    buf = bytearray(pil.tobytes("raw", "RGBA"))
+    stride = w * 4
+    idx0 = y * stride + x * 4
+    tr, tg, tb, ta = buf[idx0], buf[idx0 + 1], buf[idx0 + 2], buf[idx0 + 3]
+    c = QColor(fill_color)
+    fr, fg, fb, fa = c.red(), c.green(), c.blue(), c.alpha()
+
+    if ta == 0 and fa == 0:
+        return to_argb(img.copy())
+    if ta > 0 and tr == fr and tg == fg and tb == fb and ta == fa:
+        return to_argb(img.copy())
+
+    tol = max(0, int(tolerance))
+    target_transparent = (ta <= tol)
+    visited = bytearray(w * h)
+
+    def matches(px: int, py: int) -> bool:
+        i = py * stride + px * 4
+        a = buf[i + 3]
+        if target_transparent:
+            return a <= tol
+        if a <= tol:
+            return False
+        return (abs(buf[i] - tr) <= tol and abs(buf[i + 1] - tg) <= tol and
+                abs(buf[i + 2] - tb) <= tol and abs(a - ta) <= tol)
+
+    if not matches(x, y):
+        return to_argb(img.copy())
+
+    stack = deque([(x, y)])
+    while stack:
+        sx, sy = stack.pop()
+        if visited[sy * w + sx] or not matches(sx, sy):
+            continue
+        lx = sx
+        while lx > 0 and not visited[sy * w + (lx - 1)] and matches(lx - 1, sy):
+            lx -= 1
+        rx = sx
+        while rx + 1 < w and not visited[sy * w + (rx + 1)] and matches(rx + 1, sy):
+            rx += 1
+        row_off = sy * stride
+        v_off = sy * w
+        for cx in range(lx, rx + 1):
+            visited[v_off + cx] = 1
+            ci = row_off + cx * 4
+            buf[ci] = fr
+            buf[ci + 1] = fg
+            buf[ci + 2] = fb
+            buf[ci + 3] = fa
+        for ny in (sy - 1, sy + 1):
+            if 0 <= ny < h:
+                in_span = False
+                for cx in range(lx, rx + 1):
+                    if not visited[ny * w + cx] and matches(cx, ny):
+                        if not in_span:
+                            stack.append((cx, ny))
+                            in_span = True
+                    else:
+                        in_span = False
+
+    out_pil = Image.frombytes("RGBA", (w, h), bytes(buf))
+    return pil_to_qimage(out_pil)
+
+
+# ------------------------------------------------------------------ Cut Out
+CUTOUT_EDGES = ("smooth", "blurred", "sawtooth", "wave", "torn")
+
+
+def _seam_profile(length: int, edge_style: str, amp: int = 8, seed: int = 19) -> list[float]:
+    """Return an offset in [-amp, +amp] for each pixel along the cut seam."""
+    if edge_style == "sawtooth":
+        period = max(12, amp * 2)
+        out = []
+        for i in range(length):
+            t = (i % period) / period
+            val = (4 * t - 1) if t < 0.5 else (3 - 4 * t)
+            out.append(val * amp)
+        return out
+    if edge_style == "wave":
+        period = max(24, amp * 4)
+        return [math.sin(2 * math.pi * i / period) * amp for i in range(length)]
+    if edge_style == "torn":
+        rnd = random.Random(seed)
+        step = max(5, amp)
+        knots = [(0, rnd.uniform(-amp, amp))]
+        x = step
+        while x < length:
+            knots.append((x, rnd.uniform(-amp, amp)))
+            x += rnd.randint(max(3, step // 2), max(6, int(step * 1.4)))
+        knots.append((length, rnd.uniform(-amp, amp)))
+        out = []
+        ki = 0
+        for i in range(length):
+            while ki + 1 < len(knots) - 1 and knots[ki + 1][0] <= i:
+                ki += 1
+            x0, y0 = knots[ki]
+            x1, y1 = knots[ki + 1]
+            t = (i - x0) / max(1, x1 - x0)
+            out.append(y0 + (y1 - y0) * t)
+        return out
+    return [0.0] * length
+
+
+def cut_out(img: QImage, orientation: str, pos1: int, pos2: int,
+            edge_style: str = "smooth") -> QImage:
+    """Remove the slice between pos1 and pos2 across the entire image and stitch.
+
+    orientation: 'horizontal' (cuts across full width, removing rows pos1..pos2)
+                 'vertical'   (cuts across full height, removing cols pos1..pos2)
+    edge_style:  'smooth' | 'blurred' | 'sawtooth' | 'wave' | 'torn'
+    """
+    img = to_argb(img)
+    w, h = img.width(), img.height()
+    c1, c2 = sorted((int(pos1), int(pos2)))
+    if orientation == "horizontal":
+        c1 = max(0, min(h - 1, c1))
+        c2 = max(c1 + 1, min(h, c2))
+        if c1 == 0 and c2 >= h:
+            return new_image(w, 1)
+        new_h = max(1, h - (c2 - c1))
+        part_a = img.copy(0, 0, w, c1) if c1 > 0 else None
+        part_b = img.copy(0, c2, w, h - c2) if c2 < h else None
+        out = new_image(w, new_h)
+        p = QPainter(out)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        if edge_style in ("smooth", "blurred") or part_a is None or part_b is None:
+            if part_a is not None:
+                p.drawImage(0, 0, part_a)
+            if part_b is not None:
+                p.drawImage(0, c1, part_b)
+            p.end()
+            if edge_style == "blurred" and part_a is not None and part_b is not None:
+                band = min(14, c1, new_h - c1)
+                if band >= 2:
+                    strip = out.copy(0, c1 - band, w, band * 2)
+                    blurred = gaussian_blur(strip, max(3, band // 2))
+                    p2 = QPainter(out)
+                    p2.drawImage(0, c1 - band, blurred)
+                    p2.end()
+            return out
+        # Styled jagged/wave/torn seam across the horizontal cut
+        amp = min(8, max(3, min(c1, new_h - c1) // 2))
+        prof = _seam_profile(w + 1, edge_style, amp=amp)
+        path_a = QPainterPath()
+        path_a.moveTo(0, 0)
+        path_a.lineTo(w, 0)
+        for x in range(w, -1, -1):
+            path_a.lineTo(x, c1 + prof[x])
+        path_a.closeSubpath()
+
+        path_b = QPainterPath()
+        path_b.moveTo(0, new_h)
+        for x in range(0, w + 1):
+            path_b.lineTo(x, c1 + prof[x])
+        path_b.lineTo(w, new_h)
+        path_b.closeSubpath()
+
+        # Draw part B slightly overlapping upward, clipped to path_b
+        p.save()
+        p.setClipPath(path_b)
+        p.drawImage(0, c1 - amp, img.copy(0, max(0, c2 - amp), w, min(h - max(0, c2 - amp), new_h - c1 + amp)))
+        p.restore()
+
+        # Draw part A clipped to path_a
+        p.save()
+        p.setClipPath(path_a)
+        p.drawImage(0, 0, img.copy(0, 0, w, min(h, c1 + amp + 1)))
+        p.restore()
+
+        # Subtle seam line / shadow so the styled cut edge is crisp and legible
+        seam = QPainterPath()
+        seam.moveTo(0, c1 + prof[0])
+        for x in range(1, w + 1):
+            seam.lineTo(x, c1 + prof[x])
+        p.setPen(QColor(0, 0, 0, 120 if edge_style == "torn" else 90))
+        p.drawPath(seam)
+        p.end()
+        return out
+
+    # vertical orientation
+    c1 = max(0, min(w - 1, c1))
+    c2 = max(c1 + 1, min(w, c2))
+    if c1 == 0 and c2 >= w:
+        return new_image(1, h)
+    new_w = max(1, w - (c2 - c1))
+    part_a = img.copy(0, 0, c1, h) if c1 > 0 else None
+    part_b = img.copy(c2, 0, w - c2, h) if c2 < w else None
+    out = new_image(new_w, h)
+    p = QPainter(out)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    if edge_style in ("smooth", "blurred") or part_a is None or part_b is None:
+        if part_a is not None:
+            p.drawImage(0, 0, part_a)
+        if part_b is not None:
+            p.drawImage(c1, 0, part_b)
+        p.end()
+        if edge_style == "blurred" and part_a is not None and part_b is not None:
+            band = min(14, c1, new_w - c1)
+            if band >= 2:
+                strip = out.copy(c1 - band, 0, band * 2, h)
+                blurred = gaussian_blur(strip, max(3, band // 2))
+                p2 = QPainter(out)
+                p2.drawImage(c1 - band, 0, blurred)
+                p2.end()
+        return out
+
+    amp = min(8, max(3, min(c1, new_w - c1) // 2))
+    prof = _seam_profile(h + 1, edge_style, amp=amp)
+    path_a = QPainterPath()
+    path_a.moveTo(0, 0)
+    for y in range(0, h + 1):
+        path_a.lineTo(c1 + prof[y], y)
+    path_a.lineTo(0, h)
+    path_a.closeSubpath()
+
+    path_b = QPainterPath()
+    path_b.moveTo(new_w, 0)
+    path_b.lineTo(new_w, h)
+    for y in range(h, -1, -1):
+        path_b.lineTo(c1 + prof[y], y)
+    path_b.closeSubpath()
+
+    p.save()
+    p.setClipPath(path_b)
+    p.drawImage(c1 - amp, 0, img.copy(max(0, c2 - amp), 0, min(w - max(0, c2 - amp), new_w - c1 + amp), h))
+    p.restore()
+
+    p.save()
+    p.setClipPath(path_a)
+    p.drawImage(0, 0, img.copy(0, 0, min(w, c1 + amp + 1), h))
+    p.restore()
+
+    seam = QPainterPath()
+    seam.moveTo(c1 + prof[0], 0)
+    for y in range(1, h + 1):
+        seam.lineTo(c1 + prof[y], y)
+    p.setPen(QColor(0, 0, 0, 120 if edge_style == "torn" else 90))
+    p.drawPath(seam)
+    p.end()
+    return out
+
+
+# ------------------------------------------------------------------ structural effects
+def _silhouette(img: QImage, color: QColor) -> QImage:
+    sil = to_argb(QImage(img).copy())
+    p = QPainter(sil)
+    p.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceIn)
+    p.fillRect(sil.rect(), color)
+    p.end()
+    return sil
+
+
+def drop_shadow(img: QImage, offset: int = 8, radius: int = 10,
+                color: QColor | None = None) -> tuple[QImage, QPoint]:
+    """Add a soft drop shadow. Returns (new image, shift of the original)."""
+    color = color or QColor(0, 0, 0, 150)
+    pad = max(2, radius * 2)
+    w = img.width() + pad * 2 + abs(offset)
+    h = img.height() + pad * 2 + abs(offset)
+    layer = new_image(w, h)
+    p = QPainter(layer)
+    p.drawImage(QPoint(pad + offset, pad + offset), _silhouette(img, color))
+    p.end()
+    layer = gaussian_blur(layer, radius)
+    p = QPainter(layer)
+    p.drawImage(QPoint(pad, pad), img)
+    p.end()
+    return layer, QPoint(pad, pad)
+
+
+def border(img: QImage, width: int = 6, color: QColor | None = None) -> tuple[QImage, QPoint]:
+    """Surround the image with a solid border of *width* pixels."""
+    width = max(1, int(width))
+    color = color or QColor("#202124")
+    out = new_image(img.width() + 2 * width, img.height() + 2 * width, color)
+    p = QPainter(out)
+    p.drawImage(QPoint(width, width), img)
+    p.end()
+    return out, QPoint(width, width)
+
+
+def torn_edge_path(w: int, h: int, depth: int, sides: tuple[str, ...], seed: int) -> QPainterPath:
+    rnd = random.Random(seed)
+    step = max(6, depth)
+
+    def jag(length):
+        pts, x = [], 0.0
+        while x < length:
+            pts.append((x, rnd.uniform(0.15, 1.0) * depth))
+            x += rnd.uniform(step * 0.5, step * 1.2)
+        pts.append((length, rnd.uniform(0.15, 1.0) * depth))
+        return pts
+
+    poly = QPolygonF()
+    if "top" in sides:
+        for x, d in jag(w):
+            poly.append(QPointF(x, d))
+    else:
+        poly.append(QPointF(0, 0)); poly.append(QPointF(w, 0))
+    if "right" in sides:
+        for y, d in jag(h):
+            poly.append(QPointF(w - d, y))
+    else:
+        poly.append(QPointF(w, h))
+    if "bottom" in sides:
+        for x, d in jag(w):
+            poly.append(QPointF(w - x, h - d))
+    else:
+        poly.append(QPointF(0, h))
+    if "left" in sides:
+        for y, d in jag(h):
+            poly.append(QPointF(d, h - y))
+    path = QPainterPath()
+    path.addPolygon(poly)
+    path.closeSubpath()
+    return path
+
+
+def torn_edge(img: QImage, depth: int = 10, sides: tuple[str, ...] = ("bottom", "right"),
+              seed: int = 7, shadow: bool = True) -> tuple[QImage, QPoint]:
+    """Cut a ragged 'torn paper' edge on the given sides (transparent outside)."""
+    depth = max(3, int(depth))
+    path = torn_edge_path(img.width(), img.height(), depth, sides, seed)
+    cut = new_image(img.width(), img.height())
+    p = QPainter(cut)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.setClipPath(path)
+    p.drawImage(QPoint(0, 0), img)
+    p.end()
+    if shadow:
+        return drop_shadow(cut, offset=4, radius=5, color=QColor(0, 0, 0, 110))
+    return cut, QPoint(0, 0)
+
+
+# ------------------------------------------------------------------ v2 color / transform effects
+def greyscale(img: QImage) -> tuple[QImage, QPoint]:
+    pil = qimage_to_pil(img)
+    r, g, b, a = pil.split()
+    gray = pil.convert("L")
+    return pil_to_qimage(Image.merge("RGBA", (gray, gray, gray, a))), QPoint(0, 0)
+
+
+def invert_colors(img: QImage) -> tuple[QImage, QPoint]:
+    pil = qimage_to_pil(img)
+    r, g, b, a = pil.split()
+    inv = ImageOps.invert(Image.merge("RGB", (r, g, b)))
+    ir, ig, ib = inv.split()
+    return pil_to_qimage(Image.merge("RGBA", (ir, ig, ib, a))), QPoint(0, 0)
+
+
+def sharpen(img: QImage, factor: float = 2.0) -> tuple[QImage, QPoint]:
+    pil = qimage_to_pil(img)
+    r, g, b, a = pil.split()
+    rgb = Image.merge("RGB", (r, g, b))
+    sharp = ImageEnhance.Sharpness(rgb).enhance(factor)
+    sr, sg, sb = sharp.split()
+    return pil_to_qimage(Image.merge("RGBA", (sr, sg, sb, a))), QPoint(0, 0)
+
+
+def rotate_image(img: QImage, angle: float = 90.0) -> tuple[QImage, QPoint]:
+    """Rotate clockwise by *angle* degrees, expanding canvas with transparency."""
+    pil = qimage_to_pil(img)
+    # PIL rotates CCW, so negate angle for clockwise rotation
+    rot = pil.rotate(-float(angle), resample=Image.Resampling.BICUBIC, expand=True, fillcolor=(0, 0, 0, 0))
+    return pil_to_qimage(rot), QPoint(0, 0)
+
+
+def set_opacity(img: QImage, opacity: float = 0.5) -> tuple[QImage, QPoint]:
+    """Scale the image alpha channel by *opacity* (0.0 to 1.0)."""
+    op = max(0.0, min(1.0, float(opacity)))
+    pil = qimage_to_pil(img)
+    r, g, b, a = pil.split()
+    a = a.point(lambda v: int(round(v * op)))
+    return pil_to_qimage(Image.merge("RGBA", (r, g, b, a))), QPoint(0, 0)
+
+
+def color_filter(img: QImage, preset: str = "warm", tint_color: str | None = None,
+                 brightness: float = 1.0, contrast: float = 1.0) -> tuple[QImage, QPoint]:
+    """Apply a color filter preset while preserving alpha."""
+    pil = qimage_to_pil(img)
+    r, g, b, a = pil.split()
+    rgb = Image.merge("RGB", (r, g, b))
+    if preset == "warm":
+        # Warm sepia-leaning tone
+        rr = r.point(lambda v: min(255, int(v * 1.12 + 12)))
+        gg = g.point(lambda v: min(255, int(v * 1.03 + 4)))
+        bb = b.point(lambda v: max(0, int(v * 0.84)))
+        rgb = Image.merge("RGB", (rr, gg, bb))
+    elif preset == "cool":
+        rr = r.point(lambda v: max(0, int(v * 0.88)))
+        gg = g.point(lambda v: min(255, int(v * 1.02)))
+        bb = b.point(lambda v: min(255, int(v * 1.16 + 10)))
+        rgb = Image.merge("RGB", (rr, gg, bb))
+    elif preset == "vivid":
+        rgb = ImageEnhance.Color(rgb).enhance(1.6)
+        rgb = ImageEnhance.Contrast(rgb).enhance(1.15)
+    elif preset == "vintage":
+        rgb = ImageEnhance.Color(rgb).enhance(0.65)
+        rr, gg, bb = rgb.split()
+        rr = rr.point(lambda v: min(255, int(v * 1.08 + 14)))
+        gg = gg.point(lambda v: min(255, int(v * 1.01 + 6)))
+        bb = bb.point(lambda v: max(0, int(v * 0.85 + 10)))
+        rgb = Image.merge("RGB", (rr, gg, bb))
+    elif preset == "tint" and tint_color:
+        c = QColor(tint_color)
+        overlay = Image.new("RGB", rgb.size, (c.red(), c.green(), c.blue()))
+        rgb = Image.blend(rgb, overlay, 0.35)
+    elif preset == "brightness_contrast":
+        rgb = ImageEnhance.Brightness(rgb).enhance(brightness)
+        rgb = ImageEnhance.Contrast(rgb).enhance(contrast)
+    nr, ng, nb = rgb.split()
+    return pil_to_qimage(Image.merge("RGBA", (nr, ng, nb, a))), QPoint(0, 0)
+
+
+EFFECTS = {
+    "drop_shadow": drop_shadow,
+    "border": border,
+    "torn_edge": torn_edge,
+    "greyscale": greyscale,
+    "invert_colors": invert_colors,
+    "sharpen": sharpen,
+    "rotate": rotate_image,
+    "opacity": set_opacity,
+    "color_filter": color_filter,
+}

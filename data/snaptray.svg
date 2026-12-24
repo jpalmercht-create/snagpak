@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SnapTray app icon. Original artwork, Copyright (c) 2026 Joseph Palmer, MIT License. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2f6fe4"/>
+      <stop offset="1" stop-color="#15357f"/>
+    </linearGradient>
+    <linearGradient id="screen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#e6eefb"/>
+    </linearGradient>
+    <linearGradient id="tray" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffc34d"/>
+      <stop offset="1" stop-color="#f59a1b"/>
+    </linearGradient>
+    <linearGradient id="arrow" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#e53935"/>
+      <stop offset="1" stop-color="#ff6b5b"/>
+    </linearGradient>
+  </defs>
+
+  <!-- app tile -->
+  <rect x="8" y="8" width="240" height="240" rx="54" fill="url(#bg)"/>
+  <rect x="8.5" y="8.5" width="239" height="239" rx="53.5" fill="none" stroke="#ffffff" stroke-opacity="0.18"/>
+
+  <!-- capture tray (stacked cards behind the screen) -->
+  <rect x="78" y="168" width="100" height="34" rx="9" fill="#ffffff" fill-opacity="0.28"/>
+  <rect x="66" y="178" width="124" height="36" rx="10" fill="#ffffff" fill-opacity="0.45"/>
+
+  <!-- screenshot window -->
+  <rect x="44" y="46" width="168" height="132" rx="14" fill="#0b1f4d" fill-opacity="0.35" transform="translate(0 5)"/>
+  <rect x="44" y="44" width="168" height="132" rx="14" fill="url(#screen)"/>
+  <path d="M44 58 a14 14 0 0 1 14 -14 h140 a14 14 0 0 1 14 14 v12 h-168 z" fill="#1f3b6e"/>
+  <circle cx="58" cy="57" r="4" fill="#ff5f57"/>
+  <circle cx="71" cy="57" r="4" fill="#febc2e"/>
+  <circle cx="84" cy="57" r="4" fill="#28c840"/>
+
+  <!-- content lines -->
+  <rect x="58" y="86" width="62" height="8" rx="4" fill="#b9c9e6"/>
+  <rect x="58" y="102" width="44" height="8" rx="4" fill="#cfd9ec"/>
+
+  <!-- annotation arrow -->
+  <path d="M70 150 L150 104" stroke="url(#arrow)" stroke-width="11" stroke-linecap="round"/>
+  <path d="M166 95 L138 99 L153 122 Z" fill="#e53935" stroke="#e53935" stroke-width="4" stroke-linejoin="round"/>
+
+  <!-- selection marquee corners -->
+  <g fill="none" stroke="#19c37d" stroke-width="7" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M126 92 v-10 h10"/>
+    <path d="M196 92 v-10 h-10"/>
+    <path d="M126 146 v10 h10"/>
+    <path d="M196 146 v10 h-10"/>
+  </g>
+  <rect x="126" y="82" width="70" height="74" rx="3" fill="none" stroke="#19c37d" stroke-opacity="0.9" stroke-width="3" stroke-dasharray="6 5"/>
+
+  <!-- tray front -->
+  <path d="M40 186 h52 l10 14 h52 l10 -14 h52 v30 a12 12 0 0 1 -12 12 h-152 a12 12 0 0 1 -12 -12 z" fill="url(#tray)"/>
+  <path d="M40 186 h52 l10 14 h52 l10 -14 h52" fill="none" stroke="#ffffff" stroke-opacity="0.55" stroke-width="3" stroke-linejoin="round"/>
+</svg>
