@@ -22,8 +22,14 @@ def default_server_name() -> str:
         return override
     try:
         uid = os.getuid()
-    except AttributeError:  # pragma: no cover - non-Unix
-        uid = 0
+    except AttributeError:  # Windows: no uid; use the user name
+        import getpass
+        import re
+        try:
+            user = getpass.getuser()
+        except Exception:
+            user = os.environ.get("USERNAME") or "user"
+        uid = re.sub(r"[^A-Za-z0-9_.-]", "_", user)
     return f"snaptray-ipc-{uid}"
 
 

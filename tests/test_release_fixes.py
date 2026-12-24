@@ -71,7 +71,12 @@ def test_ipc_message_roundtrip():
 
 def test_ipc_default_name_and_env_override(monkeypatch):
     monkeypatch.delenv("SNAPTRAY_IPC_NAME", raising=False)
-    assert ipc.default_server_name() == f"snaptray-ipc-{os.getuid()}"
+    if hasattr(os, "getuid"):
+        assert ipc.default_server_name() == f"snaptray-ipc-{os.getuid()}"
+    else:  # Windows
+        import getpass
+        import re
+        assert ipc.default_server_name() == "snaptray-ipc-" + re.sub(r"[^A-Za-z0-9_.-]", "_", getpass.getuser())
     monkeypatch.setenv("SNAPTRAY_IPC_NAME", "custom-name")
     assert ipc.default_server_name() == "custom-name"
 
@@ -96,6 +101,8 @@ def test_ipc_no_server_returns_false_and_stale_socket_is_replaced(qapp, tmp_path
     # simulate a stale socket left by a crashed instance (abstract sockets vanish with
     # the process on Linux, but a filesystem socket file can remain)
     import socket as pysock
+    if not hasattr(pysock, "AF_UNIX"):
+        return  # no filesystem Unix sockets on this platform
     path = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), name)
     s = pysock.socket(pysock.AF_UNIX, pysock.SOCK_STREAM)
     try:

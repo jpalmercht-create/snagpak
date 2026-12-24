@@ -32,8 +32,6 @@ REQUEST_IFACE = "org.freedesktop.portal.Request"
 
 def is_flatpak() -> bool:
     """True when SnapTray runs inside a Flatpak sandbox."""
-    if sys.platform == "win32":
-        return False
     return os.path.exists("/.flatpak-info")
 
 
@@ -60,6 +58,15 @@ def uri_to_path(uri: str) -> str:
     u = urlparse(uri)
     if u.scheme not in ("file", ""):
         raise CaptureError(f"unsupported uri {uri}")
+    if sys.platform == "win32":
+        # Windows file URIs: file:///C:/dir/a.png -> C:\dir\a.png (also accept the
+        # non-standard file://C:/dir/a.png form); file://server/share/a.png -> UNC path.
+        from urllib.request import url2pathname
+        if u.netloc and len(u.netloc) == 2 and u.netloc[1] == ":":
+            return url2pathname("/" + u.netloc + u.path)
+        if u.netloc and u.netloc.lower() != "localhost":
+            return "\\\\" + u.netloc + url2pathname(u.path)
+        return url2pathname(u.path)
     return unquote(u.path)
 
 
@@ -623,8 +630,6 @@ def _permission_via_gdbus(app_id: str, timeout_s: float) -> bool:
 
 
 def ensure_portal_screenshot_permission(app_id: str = "snaptray", timeout_s: float = 2.0) -> bool:
-    if sys.platform == "win32":
-        return False
     """Grant SnapTray permission for non-interactive portal screenshots.
 
     When launched from the app menu or a GNOME shortcut, the portal knows SnapTray

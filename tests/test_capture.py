@@ -41,7 +41,7 @@ class FakeTransport:
 def shot(tmp_path, qapp):
     p = tmp_path / "Screenshot from 2026.png"
     make_image(320, 200).save(str(p))
-    return "file://" + str(p).replace(" ", "%20")
+    return p.as_uri()  # file:///tmp/... on Linux, file:///C:/... on Windows
 
 
 def test_request_path():
