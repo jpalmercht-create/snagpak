@@ -101,7 +101,7 @@ jobs:
         run: |
           VERSION="${{ steps.version.outputs.version }}"
           sudo flatpak install -y --noninteractive "flatpak-files/SnapTray-${VERSION}-x86_64.flatpak"
-          OUT=$(sudo flatpak run --command=snaptray io.github.jpalmercht_create.SnapTray --version)
+          OUT=$(flatpak run --command=snaptray io.github.jpalmercht_create.SnapTray --version)
           echo "$OUT"
           echo "$OUT" | grep -q "$VERSION"
 
