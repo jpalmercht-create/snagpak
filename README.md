@@ -4,7 +4,7 @@
 
 # SnapTray
 
-**Capture, annotate and organize screenshots on Linux.** SnapTray is a free, open-source (MIT) screen capture tool with a full annotation editor and a built-in capture library. It is written in Python with PyQt6 and Pillow and works on **Wayland and X11**.
+**Capture, annotate and organize screenshots on Linux and Windows.** SnapTray is a free, open-source (MIT) screen capture tool with a full annotation editor and a built-in capture library. It is written in Python with Qt (PyQt6 on Linux, PyQt5 on Windows) and Pillow, works on **Linux (Wayland and X11)** and on **Windows 8.1, 10 and 11**.
 
 ![SnapTray editor with the Insert tool](screenshots/editor_v3_4_insert.png)
 
@@ -38,12 +38,21 @@
 
 ## Install
 
+### Windows 8.1 / 10 / 11 (installer or portable)
+
+Download one of these from the [Releases](https://github.com/jpalmercht-create/snaptray/releases) page:
+
+- `SnapTray-3.4.7-windows-x64-setup.exe`: a per-user installer. Run it and follow the prompts; it does not need administrator rights. Start SnapTray from the Start menu or the desktop shortcut.
+- `SnapTray-3.4.7-windows-x64-portable.zip`: a portable build. Extract the zip anywhere and run `SnapTray\SnapTray.exe`.
+
+On Windows, <kbd>Print Screen</kbd> (or <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Print Screen</kbd>) starts a region capture globally, and captures are saved in `%USERPROFILE%\Pictures\SnapTray`.
+
 ### Debian / Ubuntu / Linux Mint / Pop!_OS (.deb)
 
-Download `snaptray_3.4.6_all.deb` from the [Releases](https://github.com/jpalmercht-create/snaptray/releases) page, then:
+Download `snaptray_3.4.7_all.deb` from the [Releases](https://github.com/jpalmercht-create/snaptray/releases) page, then:
 
 ```bash
-sudo apt install ./snaptray_3.4.6_all.deb
+sudo apt install ./snaptray_3.4.7_all.deb
 snaptray
 ```
 
@@ -51,17 +60,17 @@ To remove it: `sudo apt remove snaptray`
 
 ### AppImage (portable, any distribution, no installation)
 
-Download `SnapTray-3.4.6-x86_64.AppImage` from the [Releases](https://github.com/jpalmercht-create/snaptray/releases) page. It bundles Python, PyQt6 and Pillow, so nothing else needs to be installed. Then:
+Download `SnapTray-3.4.7-x86_64.AppImage` from the [Releases](https://github.com/jpalmercht-create/snaptray/releases) page. It bundles Python, PyQt6 and Pillow, so nothing else needs to be installed. Then:
 
 ```bash
-chmod +x SnapTray-3.4.6-x86_64.AppImage
-./SnapTray-3.4.6-x86_64.AppImage
+chmod +x SnapTray-3.4.7-x86_64.AppImage
+./SnapTray-3.4.7-x86_64.AppImage
 ```
 
 If it does not start and complains about `libfuse.so.2` (newer Ubuntu releases no longer install FUSE 2 by default), either install it with `sudo apt install libfuse2t64` (or `libfuse2` on older releases) or run the AppImage without FUSE:
 
 ```bash
-./SnapTray-3.4.6-x86_64.AppImage --appimage-extract-and-run
+./SnapTray-3.4.7-x86_64.AppImage --appimage-extract-and-run
 ```
 
 Keep the `.AppImage` file in a permanent place (for example `~/Applications`), because the **Bind in GNOME (Wayland)** button in Settings points the Print Screen shortcut at the AppImage file itself. To remove it, just delete the file.
@@ -70,10 +79,10 @@ To build the AppImage yourself: `python3 scripts/build_appimage.py` (writes `Sna
 
 ### Universal installer (Ubuntu, Fedora, Arch, openSUSE and others)
 
-Download and extract `snaptray-3.4.6-linux.tar.gz` from the [Releases](https://github.com/jpalmercht-create/snaptray/releases) page, then:
+Download and extract `snaptray-3.4.7-linux.tar.gz` from the [Releases](https://github.com/jpalmercht-create/snaptray/releases) page, then:
 
 ```bash
-tar -xzf snaptray-3.4.6-linux.tar.gz
+tar -xzf snaptray-3.4.7-linux.tar.gz
 cd snaptray
 ./install.sh --venv
 ~/.local/bin/snaptray

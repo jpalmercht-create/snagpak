@@ -4,6 +4,18 @@ All notable changes to SnapTray are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses [Semantic Versioning](https://semver.org/).
 
+## [3.4.7] - 2026-12-24
+
+### Added
+
+- Windows 8.1, 10 and 11 support: a per-user `SnapTray-3.4.7-windows-x64-setup.exe` installer and a portable `SnapTray-3.4.7-windows-x64-portable.zip`, native Win32 screen capture, a global Print Screen / Ctrl+Shift+Print Screen hotkey, and a PyQt5 compatibility layer.
+- New SnapTray logo and branding across all app icons, the system tray, the Windows `.ico` and the SVG/PNG assets, and the README.
+
+### Fixed
+
+- Windows: single-instance IPC delivery, so launching SnapTray again forwards the command to the running instance.
+- Windows: `SnapTray.exe --version` no longer fails in the windowed build when no console streams are attached.
+
 ## [3.4.6] - 2026-12-24
 
 ### Fixed
