@@ -4,6 +4,12 @@ All notable changes to SnapTray are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses [Semantic Versioning](https://semver.org/).
 
+## [3.4.8] - 2026-12-24
+
+### Fixed
+
+- Linux (.deb): SnapTray failed to start on Ubuntu and other Debian-based systems because `PyQt6.QtSvg` was imported as a hard requirement, but Ubuntu's `python3-pyqt6` package does not include it (it lives in the separate `python3-pyqt6.qtsvg` package). `QtSvg` is now optional: without it, the app icon is drawn with the built-in QPainter logo and SVG imports fall back cleanly.
+
 ## [3.4.7] - 2026-12-24
 
 ### Added

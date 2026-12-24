@@ -243,6 +243,8 @@ def app_logo_pixmap(size: int = 256) -> QPixmap:
     pm.fill(Qt.GlobalColor.transparent)
     try:
         from .qt import QByteArray, QSvgRenderer
+        if QSvgRenderer is None:
+            raise RuntimeError("QtSvg unavailable")
         renderer = QSvgRenderer(QByteArray(APP_LOGO_SVG.encode("utf-8")))
         if renderer.isValid():
             p = QPainter(pm)

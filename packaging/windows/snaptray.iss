@@ -1,6 +1,6 @@
 ; SnapTray Windows 8.1 / 10 / 11 Installer (Inno Setup 6)
 #ifndef MyAppVersion
-  #define MyAppVersion "3.4.7"
+  #define MyAppVersion "3.4.8"
 #endif
 #ifndef MySourceDir
   #define MySourceDir "..\..\dist\SnapTray"

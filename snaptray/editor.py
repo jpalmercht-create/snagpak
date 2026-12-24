@@ -46,7 +46,9 @@ def load_image_with_alpha(path: str) -> QImage | None:
     if p.lower().endswith(".svg"):
         try:
             from .qt import QSvgRenderer
-        except ImportError:
+        except (ImportError, AttributeError):
+            QSvgRenderer = None
+        if QSvgRenderer is None:
             return None
         r = QSvgRenderer(p)
         if not r.isValid():

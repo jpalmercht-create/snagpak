@@ -27,7 +27,11 @@ def _load_binding():
     for api in order:
         try:
             if api == "pyqt6":
-                from PyQt6 import QtCore, QtGui, QtNetwork, QtSvg, QtWidgets
+                from PyQt6 import QtCore, QtGui, QtNetwork, QtWidgets
+                try:
+                    from PyQt6 import QtSvg
+                except ImportError:
+                    QtSvg = None  # type: ignore[assignment]
                 try:
                     from PyQt6 import QtDBus
                 except ImportError:
@@ -38,7 +42,11 @@ def _load_binding():
                     QtTest = None  # type: ignore[assignment]
                 return "pyqt6", QtCore, QtGui, QtWidgets, QtNetwork, QtSvg, QtDBus, QtTest
             else:
-                from PyQt5 import QtCore, QtGui, QtNetwork, QtSvg, QtWidgets
+                from PyQt5 import QtCore, QtGui, QtNetwork, QtWidgets
+                try:
+                    from PyQt5 import QtSvg
+                except ImportError:
+                    QtSvg = None  # type: ignore[assignment]
                 try:
                     from PyQt5 import QtDBus
                 except ImportError:
@@ -80,6 +88,9 @@ QDBusAbstractAdaptor = getattr(QtDBus, "QDBusAbstractAdaptor", None) if QtDBus i
 QDBusArgument = getattr(QtDBus, "QDBusArgument", None) if QtDBus is not None else None
 QDBusObjectPath = getattr(QtDBus, "QDBusObjectPath", None) if QtDBus is not None else None
 QTest = getattr(QtTest, "QTest", None) if QtTest is not None else None
+# Optional QtSvg (Ubuntu's python3-pyqt6 does not ship PyQt6.QtSvg; it lives in
+# the separate python3-pyqt6.qtsvg package). Callers fall back to QPainter/Pillow.
+QSvgRenderer = getattr(QtSvg, "QSvgRenderer", None) if QtSvg is not None else None
 
 
 class _EnumProxy:
@@ -241,7 +252,7 @@ def set_desktop_file_name(app: Any, name: str) -> None:
         fn(name)
 
 
-_SEARCH_MODULES = (QtWidgets, QtGui, QtCore, QtNetwork, QtSvg)
+_SEARCH_MODULES = tuple(m for m in (QtWidgets, QtGui, QtCore, QtNetwork, QtSvg) if m is not None)
 
 
 def __getattr__(name: str) -> Any:

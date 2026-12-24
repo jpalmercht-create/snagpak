@@ -62,6 +62,14 @@
     <binary>snaptray</binary>
   </provides>
   <releases>
+    <release version="3.4.8" date="2026-12-24">
+      <description>
+        <p>Linux startup fix:</p>
+        <ul>
+          <li>Fixed SnapTray failing to start on Ubuntu from the .deb when the optional PyQt6.QtSvg module is not installed.</li>
+        </ul>
+      </description>
+    </release>
     <release version="3.4.7" date="2026-12-24">
       <description>
         <p>Windows support and new branding:</p>

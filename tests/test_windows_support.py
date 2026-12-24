@@ -285,15 +285,15 @@ def test_build_windows_icon_version_and_zip(tmp_path):
         sizes = set(im.info.get("sizes", set()))
         assert (16, 16) in sizes and (32, 32) in sizes and (256, 256) in sizes
 
-    ver_file = mod.write_version_info("3.4.7", tmp_path / "ver.txt")
+    ver_file = mod.write_version_info("3.4.8", tmp_path / "ver.txt")
     txt = ver_file.read_text(encoding="utf-8")
-    assert "(3, 4, 7, 0)" in txt and "SnapTray.exe" in txt
+    assert "(3, 4, 8, 0)" in txt and "SnapTray.exe" in txt
 
     fake_bundle = tmp_path / "bundle"
     fake_bundle.mkdir()
     (fake_bundle / "SnapTray.exe").write_bytes(b"MZ-fake")
     (fake_bundle / "Qt5Core.dll").write_bytes(b"dll")
-    zp = mod.build_portable_zip(fake_bundle, "3.4.7", tmp_path)
-    assert zp.name == "SnapTray-3.4.7-windows-x64-portable.zip"
+    zp = mod.build_portable_zip(fake_bundle, "3.4.8", tmp_path)
+    assert zp.name == "SnapTray-3.4.8-windows-x64-portable.zip"
     with zipfile.ZipFile(zp) as zf:
         assert sorted(zf.namelist()) == ["SnapTray/Qt5Core.dll", "SnapTray/SnapTray.exe"]

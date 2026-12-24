@@ -71,7 +71,7 @@ def visible_pixels(im: QImage) -> int:
 
 # ------------------------------------------------------------------ library
 def test_version_is_3_4():
-    assert snaptray.__version__ in ("3.4.0", "3.4.1", "3.4.2", "3.4.4", "3.4.5", "3.4.6", "3.4.7")
+    assert snaptray.__version__ in ("3.4.0", "3.4.1", "3.4.2", "3.4.4", "3.4.5", "3.4.6", "3.4.7", "3.4.8")
     assert ("insert", "Insert", "I") in TOOL_SPECS
 
 
