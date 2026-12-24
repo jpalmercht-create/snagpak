@@ -92,7 +92,8 @@ def test_ipc_server_receives_forwarded_command(qapp, tmp_path):
         pump(qapp, 0.5)
         if not got:
             print("IPC DIAG server error:", srv.server.errorString(), "listening:", srv.listening,
-                  "clients:", len(srv._clients), "buffers:", srv._buffers, "poll active:", srv._poll.isActive())
+                  "clients:", len(srv._clients), "buffers:", srv._buffers, "poll active:", srv._poll.isActive(), "diag:", srv._diag,
+                  "pending:", srv.server.hasPendingConnections(), "full name:", srv.server.fullServerName())
         assert got == [{"capture": "region", "delay": 2, "library": False}]
     finally:
         srv.close()

@@ -87,6 +87,7 @@ class SingleInstanceServer(QObject):
         self.name = name or default_server_name()
         self.server = QLocalServer(self)
         self._clients: list[QLocalSocket] = []
+        self._diag = {"new_connection": 0, "accepted": 0, "ready": 0, "disconnected": 0, "errors": []}
         self._buffers: dict[int, bytes] = {}
         self.listening = False
         # Some platforms (seen with Qt 5 on Windows named pipes) do not always deliver
@@ -127,10 +128,12 @@ class SingleInstanceServer(QObject):
             self.listening = False
 
     def _on_new_connection(self):
+        self._diag["new_connection"] += 1
         while self.server.hasPendingConnections():
             sock = self.server.nextPendingConnection()
             if sock is None:
                 continue
+            self._diag["accepted"] += 1
             self._clients.append(sock)
             if not self._poll.isActive():
                 self._poll.start()
@@ -141,6 +144,7 @@ class SingleInstanceServer(QObject):
                 self._on_ready_read(sock)
 
     def _on_ready_read(self, sock: QLocalSocket):
+        self._diag["ready"] += 1
         buf = self._buffers.get(id(sock), b"") + bytes(sock.readAll())
         while b"\n" in buf:
             line, buf = buf.split(b"\n", 1)
@@ -149,6 +153,7 @@ class SingleInstanceServer(QObject):
         self._buffers[id(sock)] = buf
 
     def _on_disconnected(self, sock: QLocalSocket):
+        self._diag["disconnected"] += 1
         buf = self._buffers.pop(id(sock), b"") + bytes(sock.readAll())
         for msg in decode_messages(buf):
             self.message_received.emit(msg)
