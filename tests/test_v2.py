@@ -4,9 +4,9 @@ from __future__ import annotations
 from datetime import datetime
 from pathlib import Path
 
-from PyQt6.QtCore import QEvent, QPointF, QRect, QRectF, Qt
-from PyQt6.QtGui import QColor, QImage, QKeyEvent, QKeySequence, QMouseEvent, QPainter
-from PyQt6.QtWidgets import QApplication
+from snaptray.qt import QEvent, QPointF, QRect, QRectF, Qt
+from snaptray.qt import QColor, QImage, QKeyEvent, QKeySequence, QMouseEvent, QPainter
+from snaptray.qt import QApplication
 
 from conftest import make_image
 from snaptray import config, effects
@@ -29,7 +29,7 @@ def drag(qapp, view, a, b):
                                (QEvent.Type.MouseMove, b, N, L),
                                (QEvent.Type.MouseButtonRelease, b, L, N)):
         p = QPointF(pt)
-        qapp.sendEvent(vp, QMouseEvent(typ, p, vp.mapToGlobal(p), btn, btns, mods))
+        qapp.sendEvent(vp, QMouseEvent(typ, p, QPointF(vp.mapToGlobal(p.toPoint())), btn, btns, mods))
     qapp.processEvents()
 
 

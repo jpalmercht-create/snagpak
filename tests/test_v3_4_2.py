@@ -3,10 +3,10 @@ floating edit box locked to the selected element."""
 from __future__ import annotations
 
 import pytest
-from PyQt6.QtCore import QPointF, Qt, QTimer
-from PyQt6.QtGui import QColor, QImage
-from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication, QPushButton, QToolButton
+from snaptray.qt import QPointF, Qt, QTimer
+from snaptray.qt import QColor, QImage
+from snaptray.qt import QTest
+from snaptray.qt import QApplication, QPushButton, QToolButton
 
 from snaptray.config import Settings
 from snaptray.editor import EditorWidget
@@ -33,7 +33,7 @@ def img(w=800, h=600) -> QImage:
 def editor(qapp, tmp_path):
     # The fresh-launch test leaves deleteLater() windows pending; destroy them now,
     # while no popup menu is open, instead of inside a nested menu event loop.
-    from PyQt6.QtCore import QEvent
+    from snaptray.qt import QEvent
     QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
     qapp.processEvents()
     lib = Library(tmp_path)

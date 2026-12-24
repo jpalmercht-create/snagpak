@@ -1,4 +1,4 @@
-from PyQt6.QtCore import Qt
+from snaptray.qt import Qt
 
 from conftest import make_image
 

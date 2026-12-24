@@ -8,11 +8,11 @@ import math
 import uuid
 import random
 
-from PyQt6.QtCore import (QBuffer, QByteArray, QEvent, QIODevice, QMimeData, QObject, QPointF, QRect,
+from .qt import (qt_exec, QBuffer, QByteArray, QEvent, QIODevice, QMimeData, QObject, QPointF, QRect,
                           QRectF, Qt, QTimer, pyqtSignal)
-from PyQt6.QtGui import (QBrush, QColor, QImage, QKeySequence, QPainter, QPainterPath, QPen,
+from .qt import (QBrush, QColor, QImage, QKeySequence, QPainter, QPainterPath, QPen,
                          QPixmap, QUndoCommand, QUndoStack)
-from PyQt6.QtWidgets import (QApplication, QGraphicsItem, QGraphicsPixmapItem, QGraphicsRectItem,
+from .qt import (QApplication, QGraphicsItem, QGraphicsPixmapItem, QGraphicsRectItem,
                              QGraphicsScene, QGraphicsSimpleTextItem, QGraphicsView, QLineEdit,
                              QMenu, QStyleOptionGraphicsItem, QWidget)
 
@@ -2072,4 +2072,4 @@ class CanvasView(QGraphicsView):
                                                     "Copied image to clipboard (transparent alpha preserved)")))
                 paste_act = menu.addAction("Paste", lambda: sc.paste_from_clipboard(scene_pos))
                 paste_act.setEnabled(has_cb)
-        menu.exec(e.globalPos())
+        qt_exec(menu, e.globalPos())

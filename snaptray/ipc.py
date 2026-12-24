@@ -9,8 +9,8 @@ from __future__ import annotations
 import json
 import os
 
-from PyQt6.QtCore import QObject, pyqtSignal
-from PyQt6.QtNetwork import QLocalServer, QLocalSocket
+from .qt import QObject, pyqtSignal
+from .qt import QLocalServer, QLocalSocket
 
 CONNECT_TIMEOUT_MS = 400
 WRITE_TIMEOUT_MS = 1000

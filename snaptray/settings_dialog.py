@@ -1,10 +1,12 @@
 """Preferences: general, Print Screen shortcut, annotation defaults and capture profiles."""
 from __future__ import annotations
 
-from PyQt6.QtGui import QColor, QKeySequence
-from PyQt6.QtWidgets import (QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox,
+import sys
+
+from .qt import QColor, QKeySequence
+from .qt import (QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox,
                              QFileDialog, QFontComboBox, QFormLayout, QHBoxLayout, QKeySequenceEdit,
-                             QLineEdit, QListWidget, QMessageBox, QPushButton, QSpinBox,
+                             QLabel, QLineEdit, QListWidget, QMessageBox, QPushButton, QSpinBox,
                              QTabWidget, QVBoxLayout, QWidget)
 
 from .config import ACTIONS, DELAYS, MODES, CaptureProfile, configure_gnome_print_screen
@@ -12,7 +14,7 @@ from .icons import color_icon
 
 
 class SettingsDialog(QDialog):
-    def __init__(self, settings, parent=None):
+    def __init__(self, settings, parent=None, hotkey_status: str = ""):
         super().__init__(parent)
         self.s = settings
         self.setWindowTitle("SnapTray Preferences")
@@ -35,7 +37,9 @@ class SettingsDialog(QDialog):
         gf.addRow(self.auto_copy)
         self.auto_open = QCheckBox("Open new captures in the editor"); self.auto_open.setChecked(settings.auto_open_editor)
         gf.addRow(self.auto_open)
-        self.backend = QComboBox(); self.backend.addItems(["auto", "portal", "gnome-screenshot", "grim", "spectacle", "qt"])
+        self.backend = QComboBox()
+        backends = ["auto", "windows", "qt"] if sys.platform == "win32" else ["auto", "portal", "gnome-screenshot", "grim", "spectacle", "qt"]
+        self.backend.addItems(backends)
         self.backend.setCurrentText(settings.backend)
         gf.addRow("Capture backend", self.backend)
 
@@ -43,12 +47,18 @@ class SettingsDialog(QDialog):
         self.shortcut_edit = QKeySequenceEdit(QKeySequence(settings.capture_shortcut or "Print"))
         reset_pr = QPushButton("Print Screen")
         reset_pr.clicked.connect(lambda: self.shortcut_edit.setKeySequence(QKeySequence("Print")))
-        gnome_btn = QPushButton("Bind in GNOME (Wayland)")
-        gnome_btn.clicked.connect(self._bind_gnome)
         sc_row.addWidget(self.shortcut_edit)
         sc_row.addWidget(reset_pr)
-        sc_row.addWidget(gnome_btn)
+        if sys.platform != "win32":
+            gnome_btn = QPushButton("Bind in GNOME (Wayland)")
+            gnome_btn.clicked.connect(self._bind_gnome)
+            sc_row.addWidget(gnome_btn)
         gf.addRow("Capture shortcut", sc_row)
+        if sys.platform == "win32":
+            tip_text = hotkey_status or "Global Windows hotkey active while SnapTray is running (falls back to Ctrl+Shift+Print if Windows Snipping Tool claims Print Screen)."
+            self.win_hotkey_label = QLabel(tip_text)
+            self.win_hotkey_label.setWordWrap(True)
+            gf.addRow("", self.win_hotkey_label)
         tabs.addTab(g, "General")
 
         # Annotations tab

@@ -2,10 +2,10 @@
 from __future__ import annotations
 
 import pytest
-from PyQt6.QtCore import QEvent, QPointF, Qt
-from PyQt6.QtGui import QColor, QImage
-from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication
+from snaptray.qt import QEvent, QPointF, Qt
+from snaptray.qt import QColor, QImage
+from snaptray.qt import QTest
+from snaptray.qt import QApplication
 
 import snaptray
 from snaptray.canvas import CanvasScene

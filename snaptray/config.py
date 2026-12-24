@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -164,8 +165,21 @@ class Settings:
                 setattr(self, k, v)
 
     @classmethod
+    def config_dir(cls) -> Path:
+        env = os.environ.get("SNAPTRAY_DATA_DIR")
+        if env:
+            base = Path(env)
+        elif sys.platform == "win32":
+            appdata = os.environ.get("APPDATA")
+            base = (Path(appdata) / "SnapTray") if appdata else default_storage_dir()
+        else:
+            base = default_storage_dir()
+        base.mkdir(parents=True, exist_ok=True)
+        return base
+
+    @classmethod
     def path(cls) -> Path:
-        return data_dir() / "settings.json"
+        return cls.config_dir() / "settings.json"
 
     @classmethod
     def load(cls) -> "Settings":
@@ -212,6 +226,8 @@ def gnome_print_screen_commands(command: str | None = None, binding: str = "Prin
 
 def configure_gnome_print_screen(command: str | None = None, binding: str = "Print") -> tuple[bool, str]:
     """Bind Print Screen in GNOME Wayland via gsettings, appending our custom slot."""
+    if sys.platform == "win32":
+        return False, "GNOME shortcut setup is only available on Linux GNOME desktops."
     if not shutil.which("gsettings"):
         return False, "gsettings not found on PATH (only available on GNOME desktops)."
     slot = "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/snaptray/"

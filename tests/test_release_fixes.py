@@ -8,9 +8,9 @@ import sys
 import time
 
 import pytest
-from PyQt6.QtCore import QPointF, Qt
-from PyQt6.QtGui import QColor, QImage
-from PyQt6.QtWidgets import QApplication, QMenu
+from snaptray.qt import QPointF, Qt
+from snaptray.qt import QColor, QImage
+from snaptray.qt import QApplication, QMenu
 
 from snaptray import capture as cap
 from snaptray import config
@@ -160,6 +160,7 @@ def test_fresh_capture_launch_keeps_window_hidden(qapp, tmp_path, monkeypatch):
         QApplication.instance().quit()
 
     monkeypatch.setattr(MainWindow, "capture", fake_capture)
+    monkeypatch.setattr(QApplication, "quit", lambda *a, **k: None)
     monkeypatch.setattr(QApplication, "exec", lambda self: QApplication.processEvents() or 0)
     # drive timers
     orig_exec = QApplication.exec
@@ -285,7 +286,7 @@ def menu_for(editor, scene_pos, monkeypatch):
         captured["menu"] = self
         return None
     monkeypatch.setattr(QMenu, "exec", fake_exec)
-    from PyQt6.QtGui import QContextMenuEvent
+    from snaptray.qt import QContextMenuEvent
     vp_pos = editor.view.mapFromScene(scene_pos)
     ev = QContextMenuEvent(QContextMenuEvent.Reason.Mouse, vp_pos, editor.view.viewport().mapToGlobal(vp_pos))
     QApplication.sendEvent(editor.view.viewport(), ev)
@@ -343,7 +344,7 @@ def test_right_click_on_background_copies_whole_image(editor, monkeypatch):
 def test_right_click_in_marquee_copies_marquee(editor, monkeypatch):
     ed = editor
     sc = ed.scene
-    sc.set_marquee(__import__("PyQt6.QtCore", fromlist=["QRectF"]).QRectF(50, 50, 200, 100))
+    sc.set_marquee(__import__("snaptray.qt", fromlist=["QRectF"]).QRectF(50, 50, 200, 100))
     cap_ = menu_for(ed, QPointF(100, 100), monkeypatch)
     texts = [t for t, _ in cap_["actions"]]
     assert "Copy" in texts and "Clear Selection" in texts
@@ -389,8 +390,8 @@ def test_ctrl_c_copies_selected_element_or_whole_image(editor):
     ea = sc.item_by_uid(a)
     sc.clearSelection()
     ea.setSelected(True)
-    from PyQt6.QtGui import QKeyEvent
-    from PyQt6.QtCore import QEvent
+    from snaptray.qt import QKeyEvent
+    from snaptray.qt import QEvent
     ev = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_C, Qt.KeyboardModifier.ControlModifier)
     sc.keyPressEvent(ev)
     assert clipboard_has_snaptray_items()
@@ -423,8 +424,8 @@ def _tray_with_items(editor):
 
 
 def test_tray_hover_shows_delete_button_and_leave_hides(editor):
-    from PyQt6.QtCore import QEvent, QPointF
-    from PyQt6.QtGui import QMouseEvent
+    from snaptray.qt import QEvent, QPointF
+    from snaptray.qt import QMouseEvent
     ed = editor
     tray = _tray_with_items(ed)
     if tray.count() == 0:
@@ -453,9 +454,9 @@ def test_tray_hover_shows_delete_button_and_leave_hides(editor):
 
 
 def test_tray_delete_button_click_emits_delete_without_selecting(editor):
-    from PyQt6.QtCore import QEvent, QPointF
-    from PyQt6.QtGui import QMouseEvent
-    from PyQt6.QtTest import QTest
+    from snaptray.qt import QEvent, QPointF
+    from snaptray.qt import QMouseEvent
+    from snaptray.qt import QTest
     ed = editor
     tray = _tray_with_items(ed)
     assert tray.count() >= 1

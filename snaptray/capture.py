@@ -20,13 +20,9 @@ import time
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
-from PyQt6.QtCore import QEventLoop, QObject, QTimer, pyqtSlot
-from PyQt6.QtGui import QGuiApplication, QImage
-try:
-    from PyQt6.QtDBus import QDBusConnection, QDBusMessage
-except ImportError:  # QtDBus bindings are optional (e.g. Debian python3-pyqt6.qtdbus)
-    QDBusConnection = None  # type: ignore[assignment]
-    QDBusMessage = None  # type: ignore[assignment]
+from .qt import qt_exec, QEventLoop, QObject, QTimer, pyqtSlot
+from .qt import QGuiApplication, QImage
+from .qt import QDBusConnection, QDBusMessage
 
 PORTAL_SERVICE = "org.freedesktop.portal.Desktop"
 PORTAL_PATH = "/org/freedesktop/portal/desktop"
@@ -36,6 +32,8 @@ REQUEST_IFACE = "org.freedesktop.portal.Request"
 
 def is_flatpak() -> bool:
     """True when SnapTray runs inside a Flatpak sandbox."""
+    if sys.platform == "win32":
+        return False
     return os.path.exists("/.flatpak-info")
 
 
@@ -48,6 +46,8 @@ class CaptureCancelled(CaptureError):
 
 
 def session_info(env=None) -> dict:
+    if env is None and sys.platform == "win32":
+        return {"wayland": False, "desktop": "windows", "wlroots": False}
     env = os.environ if env is None else env
     stype = (env.get("XDG_SESSION_TYPE") or "").lower()
     wayland = stype == "wayland" or bool(env.get("WAYLAND_DISPLAY"))
@@ -195,7 +195,7 @@ class PortalBackend:
             if not interactive and timeout_ms is not None:
                 wait_ms = int(timeout_ms)
             QTimer.singleShot(wait_ms, loop.quit)
-            loop.exec()
+            qt_exec(loop)
         t.unsubscribe()
         if "code" not in result:
             raise CaptureError("portal did not answer (timeout)")
@@ -280,6 +280,204 @@ class SpectacleBackend(CommandBackend):
         return [["spectacle", "-b", "-n", flag, "-o", out]]
 
 
+
+class WindowsCaptureBackend:
+    """Native Windows 8.1 / 10 / 11 screen and window capture using Win32 GDI + DWM."""
+    name = "windows"
+
+    SM_XVIRTUALSCREEN = 76
+    SM_YVIRTUALSCREEN = 77
+    SM_CXVIRTUALSCREEN = 78
+    SM_CYVIRTUALSCREEN = 79
+    SRCCOPY = 0x00CC0020
+    CAPTUREBLT = 0x40000000
+    BI_RGB = 0
+    DIB_RGB_COLORS = 0
+    DWMWA_EXTENDED_FRAME_BOUNDS = 9
+
+    def __init__(self, user32=None, gdi32=None, dwmapi=None):
+        self._user32 = user32
+        self._gdi32 = gdi32
+        self._dwmapi = dwmapi
+
+    def _libs(self):
+        if self._user32 is not None and self._gdi32 is not None:
+            return self._user32, self._gdi32, self._dwmapi
+        if sys.platform != "win32":
+            return None, None, None
+        import ctypes
+        u32 = ctypes.windll.user32
+        g32 = ctypes.windll.gdi32
+        try:
+            dwm = ctypes.windll.dwmapi
+        except Exception:
+            dwm = None
+        return u32, g32, dwm
+
+    def available(self) -> bool:
+        if self._user32 is not None and self._gdi32 is not None:
+            return True
+        return sys.platform == "win32"
+
+    def virtual_screen_rect(self) -> tuple[int, int, int, int]:
+        u32, _g32, _dwm = self._libs()
+        if u32 is None:
+            raise CaptureError("Windows GDI not available")
+        vx = int(u32.GetSystemMetrics(self.SM_XVIRTUALSCREEN))
+        vy = int(u32.GetSystemMetrics(self.SM_YVIRTUALSCREEN))
+        vw = int(u32.GetSystemMetrics(self.SM_CXVIRTUALSCREEN))
+        vh = int(u32.GetSystemMetrics(self.SM_CYVIRTUALSCREEN))
+        if vw <= 0 or vh <= 0:
+            raise CaptureError(f"invalid virtual screen size {vw}x{vh}")
+        return vx, vy, vw, vh
+
+    def _grab_virtual_desktop_gdi(self) -> tuple[QImage, int, int]:
+        import ctypes
+        u32, g32, _dwm = self._libs()
+        if u32 is None or g32 is None:
+            raise CaptureError("Windows GDI not available")
+        vx, vy, vw, vh = self.virtual_screen_rect()
+
+        class BITMAPINFOHEADER(ctypes.Structure):
+            _fields_ = [
+                ("biSize", ctypes.c_uint32),
+                ("biWidth", ctypes.c_int32),
+                ("biHeight", ctypes.c_int32),
+                ("biPlanes", ctypes.c_uint16),
+                ("biBitCount", ctypes.c_uint16),
+                ("biCompression", ctypes.c_uint32),
+                ("biSizeImage", ctypes.c_uint32),
+                ("biXPelsPerMeter", ctypes.c_int32),
+                ("biYPelsPerMeter", ctypes.c_int32),
+                ("biClrUsed", ctypes.c_uint32),
+                ("biClrImportant", ctypes.c_uint32),
+            ]
+
+        class BITMAPINFO(ctypes.Structure):
+            _fields_ = [("bmiHeader", BITMAPINFOHEADER), ("bmiColors", ctypes.c_uint32 * 3)]
+
+        hdc_screen = u32.GetDC(0)
+        if not hdc_screen:
+            raise CaptureError("GetDC(0) failed")
+        hdc_mem = None
+        hbmp = None
+        old_obj = None
+        try:
+            hdc_mem = g32.CreateCompatibleDC(hdc_screen)
+            if not hdc_mem:
+                raise CaptureError("CreateCompatibleDC failed")
+            hbmp = g32.CreateCompatibleBitmap(hdc_screen, vw, vh)
+            if not hbmp:
+                raise CaptureError("CreateCompatibleBitmap failed")
+            old_obj = g32.SelectObject(hdc_mem, hbmp)
+            ok = g32.BitBlt(hdc_mem, 0, 0, vw, vh, hdc_screen, vx, vy, self.SRCCOPY | self.CAPTUREBLT)
+            if not ok:
+                raise CaptureError("BitBlt failed")
+            bmi = BITMAPINFO()
+            bmi.bmiHeader.biSize = ctypes.sizeof(BITMAPINFOHEADER)
+            bmi.bmiHeader.biWidth = vw
+            bmi.bmiHeader.biHeight = -vh  # top-down DIB
+            bmi.bmiHeader.biPlanes = 1
+            bmi.bmiHeader.biBitCount = 32
+            bmi.bmiHeader.biCompression = self.BI_RGB
+            buf = ctypes.create_string_buffer(vw * vh * 4)
+            lines = g32.GetDIBits(hdc_mem, hbmp, 0, vh, buf, ctypes.byref(bmi), self.DIB_RGB_COLORS)
+            if not lines:
+                raise CaptureError("GetDIBits failed")
+            raw = buf.raw
+            img = QImage(raw, vw, vh, vw * 4, QImage.Format.Format_RGB32).copy()
+            if img.isNull():
+                raise CaptureError("could not construct QImage from GDI buffer")
+            return img, vx, vy
+        finally:
+            if old_obj and hdc_mem:
+                try:
+                    g32.SelectObject(hdc_mem, old_obj)
+                except Exception:
+                    pass
+            if hbmp:
+                try:
+                    g32.DeleteObject(hbmp)
+                except Exception:
+                    pass
+            if hdc_mem:
+                try:
+                    g32.DeleteDC(hdc_mem)
+                except Exception:
+                    pass
+            try:
+                u32.ReleaseDC(0, hdc_screen)
+            except Exception:
+                pass
+
+    def _grab_virtual_desktop_qt(self) -> tuple[QImage, int, int]:
+        screen = QGuiApplication.primaryScreen()
+        if screen is None:
+            raise CaptureError("no screen")
+        geo = screen.virtualGeometry()
+        img = screen.grabWindow(0, geo.x(), geo.y(), geo.width(), geo.height()).toImage()
+        if img.isNull():
+            img = screen.grabWindow(0).toImage()
+        if img.isNull():
+            raise CaptureError("Qt screen grab returned null image")
+        return img, geo.x(), geo.y()
+
+    def _grab_virtual_desktop(self) -> tuple[QImage, int, int]:
+        try:
+            return self._grab_virtual_desktop_gdi()
+        except Exception:
+            return self._grab_virtual_desktop_qt()
+
+    def _foreground_window_rect(self) -> tuple[int, int, int, int] | None:
+        import ctypes
+        u32, _g32, dwm = self._libs()
+        if u32 is None:
+            return None
+        hwnd = u32.GetForegroundWindow()
+        if not hwnd:
+            return None
+
+        class RECT(ctypes.Structure):
+            _fields_ = [("left", ctypes.c_long), ("top", ctypes.c_long),
+                        ("right", ctypes.c_long), ("bottom", ctypes.c_long)]
+
+        rect = RECT()
+        got = False
+        if dwm is not None:
+            try:
+                hr = dwm.DwmGetWindowAttribute(
+                    hwnd, self.DWMWA_EXTENDED_FRAME_BOUNDS, ctypes.byref(rect), ctypes.sizeof(rect)
+                )
+                if hr == 0 and rect.right > rect.left and rect.bottom > rect.top:
+                    got = True
+            except Exception:
+                pass
+        if not got:
+            try:
+                if u32.GetWindowRect(hwnd, ctypes.byref(rect)):
+                    if rect.right > rect.left and rect.bottom > rect.top:
+                        got = True
+            except Exception:
+                pass
+        if not got:
+            return None
+        return int(rect.left), int(rect.top), int(rect.right), int(rect.bottom)
+
+    def capture(self, mode: str) -> QImage:
+        img, vx, vy = self._grab_virtual_desktop()
+        if mode == "window":
+            wrect = self._foreground_window_rect()
+            if wrect is not None:
+                l, t, r, b = wrect
+                x = max(0, l - vx)
+                y = max(0, t - vy)
+                w = min(img.width() - x, max(0, r - vx - x))
+                h = min(img.height() - y, max(0, b - vy - y))
+                if w >= 2 and h >= 2:
+                    return img.copy(x, y, w, h)
+        return img
+
+
 class QtScreenBackend:
     """QScreen.grabWindow(0): works on X11 and offscreen; blank on Wayland."""
     name = "qt"
@@ -294,11 +492,14 @@ class QtScreenBackend:
         return screen.grabWindow(0).toImage()
 
 
-BACKENDS = {cls.name: cls for cls in (PortalBackend, GnomeScreenshotBackend, GrimBackend,
-                                      SpectacleBackend, QtScreenBackend)}
+BACKENDS = {cls.name: cls for cls in (WindowsCaptureBackend, PortalBackend, GnomeScreenshotBackend,
+                                      GrimBackend, SpectacleBackend, QtScreenBackend)}
 
 
-def backend_order(env=None) -> list[str]:
+def backend_order(env=None, platform: str | None = None) -> list[str]:
+    plat = sys.platform if platform is None else platform
+    if plat == "win32" and env is None:
+        return ["windows", "qt"]
     s = session_info(env)
     if s["wayland"]:
         if s["wlroots"]:
@@ -422,6 +623,8 @@ def _permission_via_gdbus(app_id: str, timeout_s: float) -> bool:
 
 
 def ensure_portal_screenshot_permission(app_id: str = "snaptray", timeout_s: float = 2.0) -> bool:
+    if sys.platform == "win32":
+        return False
     """Grant SnapTray permission for non-interactive portal screenshots.
 
     When launched from the app menu or a GNOME shortcut, the portal knows SnapTray
@@ -483,6 +686,19 @@ def grab_fullscreen_silent(engine: "CaptureEngine | None" = None, env=None) -> t
         for f in failures:
             print(f"[snaptray] silent fullscreen grab fallback: {f}", file=sys.stderr, flush=True)
         failures.clear()
+
+    win_backend = backends.get("windows") if backends else (WindowsCaptureBackend() if sys.platform == "win32" else None)
+    if win_backend is not None and win_backend.available():
+        img = attempt("windows", lambda: win_backend.capture("fullscreen"))
+        if img is not None:
+            log_failures()
+            return img, "windows"
+        img = attempt("qt", lambda: QtScreenBackend().capture("fullscreen"))
+        if img is not None:
+            log_failures()
+            return img, "qt"
+        log_failures()
+        return None, None
 
     portal = backends.get("portal") if backends else PortalBackend()
     if portal is not None and portal.available():

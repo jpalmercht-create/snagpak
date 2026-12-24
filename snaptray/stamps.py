@@ -9,8 +9,8 @@ from __future__ import annotations
 import math
 from functools import lru_cache
 
-from PyQt6.QtCore import QPointF, QRectF, Qt
-from PyQt6.QtGui import (QBrush, QColor, QFont, QImage, QLinearGradient, QPainter, QPainterPath,
+from .qt import QPointF, QRectF, Qt
+from .qt import (QBrush, QColor, QFont, QImage, QLinearGradient, QPainter, QPainterPath,
                          QPen, QPolygonF, QRadialGradient)
 
 SIZE = 256

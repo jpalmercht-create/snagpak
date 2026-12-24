@@ -4,10 +4,10 @@ contextual options bar for every tool."""
 from __future__ import annotations
 
 import pytest
-from PyQt6.QtCore import QPoint, QPointF, Qt
-from PyQt6.QtGui import QColor, QImage
-from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QFontComboBox,
+from snaptray.qt import QPoint, QPointF, Qt
+from snaptray.qt import QColor, QImage
+from snaptray.qt import QTest
+from snaptray.qt import (QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QFontComboBox,
                              QLabel, QPushButton, QSpinBox)
 
 import snaptray

@@ -15,8 +15,8 @@ import uuid
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from PyQt6.QtCore import Qt
-from PyQt6.QtGui import QImage
+from .qt import Qt
+from .qt import QImage
 
 from .config import data_dir
 

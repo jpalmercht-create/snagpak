@@ -4,9 +4,9 @@ shows its window so GNOME's one-time permission dialog can appear, then retries.
 from __future__ import annotations
 
 import pytest
-from PyQt6.QtCore import QTimer
-from PyQt6.QtGui import QColor, QImage
-from PyQt6.QtWidgets import QApplication
+from snaptray.qt import QTimer
+from snaptray.qt import QColor, QImage
+from snaptray.qt import QApplication
 
 from snaptray import capture as cap
 from snaptray.capture import CaptureCancelled, CaptureError

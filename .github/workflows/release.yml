@@ -1,7 +1,8 @@
 name: Release
 
-# Builds the .deb, source tarball, AppImage and Flatpak bundle when a v* tag is
-# pushed and attaches them (plus SHA256SUMS.txt) to the GitHub Release for that tag.
+# Builds Linux (.deb, source tarball, AppImage, Flatpak) and Windows 8.1/10/11
+# (portable .zip, Inno Setup .exe) packages when a v* tag is pushed and attaches
+# them (plus SHA256SUMS.txt) to the GitHub Release for that tag.
 # A manual workflow_dispatch run builds and verifies everything but does not publish.
 on:
   push:
@@ -112,8 +113,61 @@ jobs:
           path: flatpak-files/*.flatpak
           if-no-files-found: error
 
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.11 (Windows 8.1/10/11 compatible)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install build and test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install "PyQt5==5.15.11" "PyQt5-Qt5==5.15.2" Pillow pytest pyinstaller
+
+      - name: Ensure Inno Setup is installed
+        shell: pwsh
+        run: |
+          if (-not (Get-Command iscc -ErrorAction SilentlyContinue) -and -not (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup -y --no-progress
+          }
+
+      - name: Run tests
+        env:
+          SNAPTRAY_QT_API: pyqt5
+          QT_QPA_PLATFORM: offscreen
+        run: python -m pytest -q --no-header -p no:cacheprovider tests
+
+      - name: Build Windows portable .zip and Inno Setup .exe
+        shell: pwsh
+        run: |
+          python scripts/build_windows.py --out "$env:GITHUB_WORKSPACE\release-files-windows" --work "$env:RUNNER_TEMP\snaptray-win-build"
+
+      - name: Smoke-test SnapTray.exe --version
+        shell: pwsh
+        run: |
+          $ver = python -c "import re, pathlib; print(re.search(r'^__version__\s*=\s*[\"\x27]([^\"\x27]+)', pathlib.Path('snaptray/__init__.py').read_text(), re.M).group(1))"
+          $exe = "$env:RUNNER_TEMP\snaptray-win-build\dist\SnapTray\SnapTray.exe"
+          $out = & $exe --version 2>&1 | Out-String
+          Write-Host "SnapTray.exe --version -> $out"
+          if ($LASTEXITCODE -ne 0) { throw "SnapTray.exe --version failed with exit code $LASTEXITCODE" }
+          Remove-Item -Force "$env:GITHUB_WORKSPACE\release-files-windows\SHA256SUMS.txt" -ErrorAction SilentlyContinue
+          Get-ChildItem "$env:GITHUB_WORKSPACE\release-files-windows"
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: snaptray-windows
+          path: |
+            release-files-windows/SnapTray-*-windows-x64-portable.zip
+            release-files-windows/SnapTray-*-windows-x64-setup.exe
+          if-no-files-found: error
+
   publish:
-    needs: [build, build-flatpak]
+    needs: [build, build-flatpak, build-windows]
     runs-on: ubuntu-24.04
     steps:
       - name: Download build artifacts
@@ -127,9 +181,9 @@ jobs:
           cd release-files
           ls -la
           rm -f SHA256SUMS.txt
-          test "$(ls -1 | wc -l)" -eq 4
-          ls snaptray_*_all.deb snaptray-*-linux.tar.gz SnapTray-*-x86_64.AppImage SnapTray-*-x86_64.flatpak
-          sha256sum snaptray_*_all.deb snaptray-*-linux.tar.gz SnapTray-*-x86_64.AppImage SnapTray-*-x86_64.flatpak > SHA256SUMS.txt
+          test "$(ls -1 | wc -l)" -eq 6
+          ls snaptray_*_all.deb snaptray-*-linux.tar.gz SnapTray-*-x86_64.AppImage SnapTray-*-x86_64.flatpak SnapTray-*-windows-x64-portable.zip SnapTray-*-windows-x64-setup.exe
+          sha256sum snaptray_*_all.deb snaptray-*-linux.tar.gz SnapTray-*-x86_64.AppImage SnapTray-*-x86_64.flatpak SnapTray-*-windows-x64-portable.zip SnapTray-*-windows-x64-setup.exe > SHA256SUMS.txt
           cat SHA256SUMS.txt
           sha256sum -c SHA256SUMS.txt
 

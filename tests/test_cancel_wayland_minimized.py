@@ -6,8 +6,8 @@ isMinimized() == False and isExposed() == True; only isActiveWindow() is False.
 from __future__ import annotations
 
 import pytest
-from PyQt6.QtCore import QTimer
-from PyQt6.QtWidgets import QApplication
+from snaptray.qt import QTimer
+from snaptray.qt import QApplication
 
 from snaptray.config import Settings
 from snaptray.library import Library

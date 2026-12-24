@@ -6,11 +6,47 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import pytest
-from PyQt6.QtGui import QColor, QImage, QPainter
-from PyQt6.QtWidgets import QApplication
+from snaptray.qt import QColor, QImage, QPainter
+from snaptray.qt import QApplication
 
 
 _APP = QApplication.instance() or QApplication([])   # lives for the whole session
+
+from snaptray.qt import IS_PYQT5, QEvent, QMouseEvent, QPoint, QPointF, QTest, Qt
+
+if IS_PYQT5 and QTest is not None:
+    _orig_qtest_press = QTest.mousePress
+    _orig_qtest_release = QTest.mouseRelease
+    _orig_qtest_move = QTest.mouseMove
+    _pressed_buttons = Qt.MouseButton.NoButton
+
+    def _tracked_press(widget, button, modifier=Qt.KeyboardModifier.NoModifier, pos=QPoint(), delay=-1):
+        global _pressed_buttons
+        _pressed_buttons = button
+        return _orig_qtest_press(widget, button, modifier, pos, delay)
+
+    def _tracked_release(widget, button, modifier=Qt.KeyboardModifier.NoModifier, pos=QPoint(), delay=-1):
+        global _pressed_buttons
+        _pressed_buttons = Qt.MouseButton.NoButton
+        return _orig_qtest_release(widget, button, modifier, pos, delay)
+
+    def _compat_move(widget, pos=QPoint(), delay=-1):
+        _orig_qtest_move(widget, pos, delay)
+        pt = QPoint(pos) if isinstance(pos, QPoint) else pos.toPoint()
+        ev = QMouseEvent(
+            QEvent.Type.MouseMove,
+            QPointF(pt),
+            QPointF(widget.mapToGlobal(pt)),
+            Qt.MouseButton.NoButton,
+            _pressed_buttons,
+            QApplication.keyboardModifiers(),
+        )
+        QApplication.sendEvent(widget, ev)
+
+    QTest.mousePress = staticmethod(_tracked_press)
+    QTest.mouseRelease = staticmethod(_tracked_release)
+    QTest.mouseMove = staticmethod(_compat_move)
+
 
 
 @pytest.fixture(scope="session")
@@ -85,6 +121,8 @@ def pytest_runtest_teardown(item, nextitem):
             tr = item.config.pluginmanager.get_plugin("terminalreporter")
             if tr is not None:
                 tr._tw.write("\n")
+                if item.session.testsfailed:
+                    tr.summary_failures()
                 tr.summary_stats()
                 tr._tw.flush()
         except Exception:

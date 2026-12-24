@@ -3,9 +3,9 @@ from __future__ import annotations
 
 import os
 
-from PyQt6.QtCore import QEvent, QPoint, QRect, QSize, Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QAction, QActionGroup, QColor, QIcon, QImage, QKeySequence, QPixmap
-from PyQt6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QColorDialog, QComboBox, QSlider,
+from .qt import qt_exec, event_point, QEvent, QPoint, QRect, QSize, Qt, QTimer, pyqtSignal
+from .qt import QAction, QActionGroup, QColor, QIcon, QImage, QKeySequence, QPixmap
+from .qt import (QApplication, QButtonGroup, QCheckBox, QColorDialog, QComboBox, QSlider,
                              QDialog, QDialogButtonBox, QDoubleSpinBox, QFileDialog, QFontComboBox,
                              QFormLayout, QFrame, QGridLayout, QGroupBox, QHBoxLayout, QInputDialog,
                              QLabel, QLineEdit, QListView, QListWidget, QListWidgetItem, QMenu, QPushButton, QScrollArea,
@@ -45,7 +45,7 @@ def load_image_with_alpha(path: str) -> QImage | None:
     p = str(path)
     if p.lower().endswith(".svg"):
         try:
-            from PyQt6.QtSvg import QSvgRenderer
+            from .qt import QSvgRenderer
         except ImportError:
             return None
         r = QSvgRenderer(p)
@@ -56,7 +56,7 @@ def load_image_with_alpha(path: str) -> QImage | None:
         k = 512.0 / max(w, h)
         img = QImage(max(1, int(round(w * k))), max(1, int(round(h * k))), QImage.Format.Format_ARGB32)
         img.fill(Qt.GlobalColor.transparent)
-        from PyQt6.QtGui import QPainter
+        from .qt import QPainter
         pt = QPainter(img)
         r.render(pt)
         pt.end()
@@ -390,7 +390,7 @@ class CaptureTray(QScrollArea):
             self.action_requested.emit("delete", int(cid))
 
     def _viewport_pos(self, obj, ev) -> QPoint:
-        pos = ev.position().toPoint()
+        pos = event_point(ev)
         if obj is self.container:
             pos = self.container.mapTo(self.viewport(), pos)
         return pos
@@ -529,7 +529,7 @@ class CaptureTray(QScrollArea):
         for key, label in (("rename", "Rename..."), ("tag", "Add Tag..."), ("folder", "Move to Folder..."),
                            ("copy", "Copy to Clipboard"), ("export", "Export..."), ("delete", "Delete")):
             m.addAction(label, lambda k=key: self.action_requested.emit(k, cid))
-        m.exec(self.viewport().mapToGlobal(pos))
+        qt_exec(m, self.viewport().mapToGlobal(pos))
 
 
 def _toggle_btn(text: str, checked: bool = False) -> QPushButton:
@@ -1840,7 +1840,7 @@ class EditorWidget(QWidget):
 
     def browse_stamp_library(self):
         dlg = StampLibraryDialog(self)
-        if dlg.exec() == QDialog.DialogCode.Accepted and dlg.chosen:
+        if qt_exec(dlg) == QDialog.DialogCode.Accepted and dlg.chosen:
             self.insert_stamp(dlg.chosen)
 
     def import_image_dialog(self):
@@ -2323,7 +2323,7 @@ class EditorWidget(QWidget):
         if not self.scene:
             return
         d = CanvasSizeDialog(self.scene.base_image.width(), self.scene.base_image.height(), self)
-        if d.exec() == QDialog.DialogCode.Accepted:
+        if qt_exec(d) == QDialog.DialogCode.Accepted:
             d.apply_to(self.scene)
             self.view.fit()
 
@@ -2369,7 +2369,7 @@ def export_image(img: QImage, path: str) -> bool:
     if low.endswith((".jpg", ".jpeg")):
         flat = QImage(img.size(), QImage.Format.Format_RGB32)
         flat.fill(QColor("white"))
-        from PyQt6.QtGui import QPainter
+        from .qt import QPainter
         p = QPainter(flat); p.drawImage(0, 0, img); p.end()
         return flat.save(path, "JPEG", 92)
     if low.endswith(".webp"):

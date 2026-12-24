@@ -11,10 +11,10 @@ import math
 import random
 import uuid
 
-from PyQt6.QtCore import QBuffer, QByteArray, QIODevice, QLineF, QPointF, QRect, QRectF, Qt
-from PyQt6.QtGui import (QBrush, QColor, QFont, QFontMetricsF, QImage, QPainter, QPainterPath, QTransform,
+from .qt import QBuffer, QByteArray, QIODevice, QLineF, QPointF, QRect, QRectF, Qt
+from .qt import (QBrush, QColor, QFont, QFontMetricsF, QImage, QPainter, QPainterPath, QTransform,
                          QPainterPathStroker, QPen, QPolygonF, QTextOption)
-from PyQt6.QtWidgets import QGraphicsItem
+from .qt import QGraphicsItem
 
 from . import effects
 
