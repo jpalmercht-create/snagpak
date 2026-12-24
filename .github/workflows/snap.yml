@@ -48,7 +48,7 @@ jobs:
           unsquashfs -l "${{ steps.build.outputs.snap }}" | grep -E "meta/snap.yaml|meta/gui|bin/snagpak-launch|lib/snagpak/app.py|PyQt6/QtDBus|qt6/plugins/platforms" || true
           unsquashfs -cat "${{ steps.build.outputs.snap }}" meta/snap.yaml
 
-      - name: Smoke-test snap (install, --version, offscreen start)
+      - name: Smoke-test snap (install, --version, imports)
         run: |
           sudo snap install --dangerous "${{ steps.build.outputs.snap }}"
           snap list snagpak
@@ -56,7 +56,10 @@ jobs:
           snagpak --version
           VERSION=$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
           snagpak --version | grep -q "$VERSION"
-          sudo snap run --shell snagpak -c 'python3 -c "import PyQt6.QtDBus, PyQt6.QtWidgets, PIL; print(\"PyQt6 + Pillow import OK\")"'
+          # "snap run --shell" skips the app launcher bin/snagpak-launch (which execs
+          # "python3 -m snagpak"), so set up the same PYTHONPATH the launcher uses
+          # and run the import check with the snap's own python3.
+          snap run --shell snagpak -c 'export PYTHONPATH="$SNAP/lib/snagpak:$SNAP/usr/lib/python3/dist-packages"; python3 -c "import PyQt6.QtDBus, PyQt6.QtWidgets, PyQt6.QtSvg, PIL, snagpak; from snagpak.qt import QtDBus; assert QtDBus is not None; print(\"PyQt6 (incl. QtDBus, QtSvg) + Pillow + snagpak import OK\")"'
 
       - name: Upload snap artifact
         uses: actions/upload-artifact@v4
