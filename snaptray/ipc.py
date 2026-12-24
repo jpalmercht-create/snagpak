@@ -68,9 +68,15 @@ def send_to_running_instance(payload: bytes, name: str | None = None) -> bool:
     if sys.platform == "win32":
         # Windows named pipes can discard unread data when the client closes right
         # away, so keep the connection open briefly while the running instance reads.
-        deadline = time.monotonic() + 0.25
+        from .qt import QCoreApplication
+        deadline = time.monotonic() + 0.3
+        while time.monotonic() < deadline and sock.bytesToWrite() > 0:
+            sock.waitForBytesWritten(25)
+        # Let the running instance's event loop accept the connection and read the
+        # command while this client is still connected.
         while time.monotonic() < deadline and sock.state() == QLocalSocket.LocalSocketState.ConnectedState:
-            sock.waitForReadyRead(25)
+            QCoreApplication.processEvents()
+            sock.waitForReadyRead(20)
     sock.disconnectFromServer()
     if sock.state() != QLocalSocket.LocalSocketState.UnconnectedState:
         sock.waitForDisconnected(WRITE_TIMEOUT_MS)
