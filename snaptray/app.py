@@ -16,6 +16,10 @@ def main(argv=None) -> int:
     ap.add_argument("--delay", type=int, default=0)
     ap.add_argument("--library", action="store_true", help="open in the Library view")
     ap.add_argument("--version", action="version", version=f"{APP_NAME} {__version__}")
+    if sys.stdout is None:  # PyInstaller --windowed on Windows has no console streams
+        sys.stdout = open(os.devnull, "w", encoding="utf-8")
+    if sys.stderr is None:
+        sys.stderr = open(os.devnull, "w", encoding="utf-8")
     args, qt_args = ap.parse_known_args(argv)
     if sys.platform == "win32":
         from .win_hotkey import enable_windows_dpi_awareness

@@ -151,11 +151,15 @@ jobs:
       - name: Smoke-test SnapTray.exe --version
         shell: pwsh
         run: |
-          $ver = python -c "import re, pathlib; print(re.search(r'^__version__\s*=\s*[\"\x27]([^\"\x27]+)', pathlib.Path('snaptray/__init__.py').read_text(), re.M).group(1))"
+          $ver = python -c "from snaptray import __version__; print(__version__)"
           $exe = "$env:RUNNER_TEMP\snaptray-win-build\dist\SnapTray\SnapTray.exe"
           $out = & $exe --version 2>&1 | Out-String
           Write-Host "SnapTray.exe --version -> $out"
           if ($LASTEXITCODE -ne 0) { throw "SnapTray.exe --version failed with exit code $LASTEXITCODE" }
+          Write-Host "Expected version: $ver"
+          foreach ($f in "SnapTray-$ver-windows-x64-portable.zip", "SnapTray-$ver-windows-x64-setup.exe") {
+            if (-not (Test-Path "$env:GITHUB_WORKSPACE\release-files-windows\$f")) { throw "Missing $f" }
+          }
           Remove-Item -Force "$env:GITHUB_WORKSPACE\release-files-windows\SHA256SUMS.txt" -ErrorAction SilentlyContinue
           Get-ChildItem "$env:GITHUB_WORKSPACE\release-files-windows"
 
