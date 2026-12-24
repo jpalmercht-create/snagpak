@@ -4,10 +4,10 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from PyQt6.QtCore import QPointF, QRectF, Qt
-from PyQt6.QtGui import QColor, QImage
-from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication
+from snaptray.qt import QPointF, QRectF, Qt
+from snaptray.qt import QColor, QImage
+from snaptray.qt import QTest
+from snaptray.qt import QApplication
 
 from snaptray.config import Settings
 from snaptray.editor import EditorWidget

@@ -5,8 +5,7 @@ import argparse
 import os
 import sys
 
-from PyQt6.QtCore import QTimer
-from PyQt6.QtWidgets import QApplication
+from .qt import QApplication, QTimer, enable_high_dpi_scaling, qt_exec, set_desktop_file_name
 
 from . import APP_NAME, __version__
 
@@ -17,13 +16,29 @@ def main(argv=None) -> int:
     ap.add_argument("--delay", type=int, default=0)
     ap.add_argument("--library", action="store_true", help="open in the Library view")
     ap.add_argument("--version", action="version", version=f"{APP_NAME} {__version__}")
+    if sys.stdout is None:  # PyInstaller --windowed on Windows has no console streams
+        sys.stdout = open(os.devnull, "w", encoding="utf-8")
+    if sys.stderr is None:
+        sys.stderr = open(os.devnull, "w", encoding="utf-8")
     args, qt_args = ap.parse_known_args(argv)
-    app = QApplication([sys.argv[0], *qt_args])
+    if sys.platform == "win32":
+        from .win_hotkey import enable_windows_dpi_awareness
+        enable_windows_dpi_awareness()
+        try:
+            # Make Windows use SnapTray's own icon on the taskbar (not python.exe's).
+            import ctypes
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("JosephPalmer.SnapTray")
+        except Exception:
+            pass
+    enable_high_dpi_scaling()
+    app = QApplication.instance() or QApplication([sys.argv[0], *qt_args])
     app.setApplicationName("snaptray")
     app.setApplicationDisplayName(APP_NAME)
+    from .icons import app_icon
+    app.setWindowIcon(app_icon())
     # Inside Flatpak the desktop entry is installed as <app-id>.desktop.
-    app.setDesktopFileName(os.environ.get("FLATPAK_ID") or "snaptray"
-                           if os.path.exists("/.flatpak-info") else "snaptray")
+    set_desktop_file_name(app, os.environ.get("FLATPAK_ID") or "snaptray"
+                          if os.path.exists("/.flatpak-info") else "snaptray")
 
     from .ipc import SingleInstanceServer, default_server_name, encode_message, send_to_running_instance
 
@@ -82,4 +97,4 @@ def main(argv=None) -> int:
         w.show()
         if args.library:
             w.show_library()
-    return app.exec()
+    return qt_exec(app)

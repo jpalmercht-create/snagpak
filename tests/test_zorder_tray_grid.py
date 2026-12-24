@@ -1,10 +1,10 @@
 """Right-click Bring to Front / Send to Back on floating elements, and the
 2 rows x 12 columns Quick Access tray (24 most recent captures)."""
 import pytest
-from PyQt6.QtCore import QEvent, QPoint, QPointF, Qt
-from PyQt6.QtGui import QColor, QContextMenuEvent, QImage, QMouseEvent
-from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication, QMenu
+from snaptray.qt import QEvent, QPoint, QPointF, Qt
+from snaptray.qt import QColor, QContextMenuEvent, QImage, QMouseEvent
+from snaptray.qt import QTest
+from snaptray.qt import QApplication, QMenu
 
 from snaptray.canvas import CanvasView
 from snaptray.config import Settings

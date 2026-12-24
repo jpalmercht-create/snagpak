@@ -3,10 +3,10 @@ sidebar, and Step / Callout font color editing."""
 from __future__ import annotations
 
 import pytest
-from PyQt6.QtCore import QPoint, QRect, Qt
-from PyQt6.QtGui import QColor, QImage, QPainter
-from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication
+from snaptray.qt import QPoint, QRect, Qt
+from snaptray.qt import QColor, QImage, QPainter
+from snaptray.qt import QTest
+from snaptray.qt import QApplication
 
 import snaptray
 from snaptray import capture as cap
@@ -46,7 +46,7 @@ def overlay(img=None) -> RegionCaptureOverlay:
 
 
 def test_version_is_3_1_0():
-    assert snaptray.__version__ in ("3.1.0", "3.2.0", "3.3.0", "3.4.0", "3.4.1", "3.4.2", "3.4.4", "3.4.5", "3.4.6")
+    assert snaptray.__version__ in ("3.1.0", "3.2.0", "3.3.0", "3.4.0", "3.4.1", "3.4.2", "3.4.4", "3.4.5", "3.4.6", "3.4.7")
 
 
 # ============================================================ 1. Region overlay

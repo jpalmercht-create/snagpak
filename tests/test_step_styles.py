@@ -1,8 +1,8 @@
 """Step numbering styles: 1, 2, 3 / A, B, C / a, b, c / I, II, III / i, ii, iii."""
 import pytest
-from PyQt6.QtCore import QPointF, Qt
-from PyQt6.QtGui import QImage
-from PyQt6.QtWidgets import QComboBox, QLabel, QLayout, QToolBar
+from snaptray.qt import QPointF, Qt
+from snaptray.qt import QImage
+from snaptray.qt import QComboBox, QLabel, QLayout, QToolBar
 
 from snaptray.config import Settings
 from snaptray.items import STEP_STYLE_LABELS, format_step_label
@@ -194,9 +194,9 @@ def test_styled_steps_survive_serialization_undo_and_text_edit(win, qapp):
 
 @pytest.mark.parametrize("shape", ["circle", "square", "rounded_square", "diamond", "hexagon"])
 def test_long_roman_labels_fit_inside_badge(qapp, shape):
-    from PyQt6.QtGui import QFont, QFontMetricsF, QPainter
+    from snaptray.qt import QFont, QFontMetricsF, QPainter
     from snaptray.items import StepItem
-    from PyQt6.QtCore import QRectF
+    from snaptray.qt import QRectF
     for label in ["III", "VIII", "XVIII", "MMMCMXCIX"]:
         it = StepItem(QRectF(0, 0, 38, 38), 1)
         it.step_shape = shape

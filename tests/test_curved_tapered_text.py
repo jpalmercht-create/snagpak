@@ -2,10 +2,10 @@
 from __future__ import annotations
 
 import pytest
-from PyQt6.QtCore import QPointF, QRectF, Qt
-from PyQt6.QtGui import QColor, QImage
-from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication, QPushButton, QSpinBox
+from snaptray.qt import QPointF, QRectF, Qt
+from snaptray.qt import QColor, QImage
+from snaptray.qt import QTest
+from snaptray.qt import QApplication, QPushButton, QSpinBox
 
 from snaptray.config import Settings
 from snaptray.editor import EditorWidget
@@ -92,7 +92,7 @@ def ink_pixels(im: QImage) -> int:
 
 def glyph_heights(it: TextItem) -> list[float]:
     """Height of each laid-out glyph path (proxy for character size)."""
-    from PyQt6.QtGui import QFont, QPainterPath, QTransform
+    from snaptray.qt import QFont, QPainterPath, QTransform
     f = it.make_font()
     f.setUnderline(False)
     out = []

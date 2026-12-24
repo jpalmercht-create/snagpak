@@ -2,10 +2,10 @@
 from __future__ import annotations
 
 import pytest
-from PyQt6.QtCore import QPointF, Qt
-from PyQt6.QtGui import QColor, QImage
-from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication, QLabel, QPushButton, QToolButton
+from snaptray.qt import QPointF, Qt
+from snaptray.qt import QColor, QImage
+from snaptray.qt import QTest
+from snaptray.qt import QApplication, QLabel, QPushButton, QToolButton
 
 import snaptray
 from snaptray import stamps
@@ -71,7 +71,7 @@ def visible_pixels(im: QImage) -> int:
 
 # ------------------------------------------------------------------ library
 def test_version_is_3_4():
-    assert snaptray.__version__ in ("3.4.0", "3.4.1", "3.4.2", "3.4.4", "3.4.5", "3.4.6")
+    assert snaptray.__version__ in ("3.4.0", "3.4.1", "3.4.2", "3.4.4", "3.4.5", "3.4.6", "3.4.7")
     assert ("insert", "Insert", "I") in TOOL_SPECS
 
 
@@ -207,15 +207,15 @@ def test_drag_resize_handle(editor):
     vp = ed.view.viewport()
     start = ed.view.mapFromScene(br)
     end = ed.view.mapFromScene(br + QPointF(64, 64))
-    from PyQt6.QtCore import QEvent
-    from PyQt6.QtGui import QMouseEvent
+    from snaptray.qt import QEvent
+    from snaptray.qt import QMouseEvent
     NB = Qt.MouseButton.NoButton
     mid = QPointF((start.x() + end.x()) / 2, (start.y() + end.y()) / 2)
     for typ, pt, btn, btns in ((QEvent.Type.MouseButtonPress, QPointF(start), L, L),
                               (QEvent.Type.MouseMove, mid, NB, L),
                               (QEvent.Type.MouseMove, QPointF(end), NB, L),
                               (QEvent.Type.MouseButtonRelease, QPointF(end), L, NB)):
-        QApplication.sendEvent(vp, QMouseEvent(typ, pt, vp.mapToGlobal(pt), btn, btns, N))
+        QApplication.sendEvent(vp, QMouseEvent(typ, pt, QPointF(vp.mapToGlobal(pt.toPoint())), btn, btns, N))
     QApplication.processEvents()
     it = sc.item_by_uid(uid)
     assert it.rect.width() > 150

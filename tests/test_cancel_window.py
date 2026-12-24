@@ -2,8 +2,8 @@
 from __future__ import annotations
 
 import pytest
-from PyQt6.QtGui import QColor, QImage
-from PyQt6.QtWidgets import QApplication
+from snaptray.qt import QColor, QImage
+from snaptray.qt import QApplication
 
 from snaptray.capture import CaptureCancelled
 from snaptray.config import Settings
@@ -40,7 +40,7 @@ def win(qapp, tmp_path, monkeypatch):
 
 def run_capture_now(w, monkeypatch):
     """Start capture and run the delayed _do_capture immediately."""
-    from PyQt6.QtCore import QTimer
+    from snaptray.qt import QTimer
     monkeypatch.setattr(QTimer, "singleShot", staticmethod(lambda ms, fn: fn() if callable(fn) and ms >= 300 else None))
     w.capture("region", 0)
     QApplication.processEvents()

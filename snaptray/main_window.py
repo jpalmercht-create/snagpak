@@ -1,9 +1,11 @@
 """Main window: capture bar, default-open Library sidebar, Editor / Library switcher."""
 from __future__ import annotations
 
-from PyQt6.QtCore import QSize, Qt, QTimer
-from PyQt6.QtGui import QAction, QActionGroup, QImage, QKeySequence
-from PyQt6.QtWidgets import (QApplication, QComboBox, QFileDialog, QInputDialog, QLabel,
+import sys
+
+from .qt import qt_exec, QSize, Qt, QTimer
+from .qt import QAction, QActionGroup, QImage, QKeySequence
+from .qt import (QApplication, QComboBox, QFileDialog, QInputDialog, QLabel,
                              QMainWindow, QMenu, QMessageBox, QSizePolicy, QSplitter,
                              QStackedWidget, QStatusBar, QSystemTrayIcon, QToolBar, QWidget)
 
@@ -11,10 +13,10 @@ from . import APP_NAME, __version__
 from .canvas import copy_image_to_clipboard
 from .capture import (CaptureCancelled, CaptureEngine, CaptureError, _looks_blank,
                              grab_fullscreen_silent, is_flatpak, session_info)
-from .region_overlay import RegionCaptureOverlay
+from .region_overlay import RegionCaptureOverlay, virtual_desktop_geometry
 from .config import Settings
 from .editor import EditorWidget
-from .icons import icon
+from .icons import app_icon, icon
 from .library import Library
 from .library_view import LibrarySidebarPanel, LibraryView
 from .settings_dialog import SettingsDialog
@@ -52,6 +54,7 @@ class MainWindow(QMainWindow):
         self.library = library or Library()
         self.engine = engine or CaptureEngine(self.settings.backend)
         self.setWindowTitle(f"{APP_NAME} {__version__}")
+        self.setWindowIcon(app_icon())
         self.resize(1460, 920)
         self.setStyleSheet(STYLE)
 
@@ -87,7 +90,9 @@ class MainWindow(QMainWindow):
         if recent:
             self.editor.open_capture(recent[0]["id"])
         self._region_overlay: RegionCaptureOverlay | None = None
+        self._win_hotkey = None
         self._tray_icon()
+        self._init_windows_hotkey()
         self.show_editor()
 
     # ---------------------------------------------------------------- UI
@@ -146,17 +151,47 @@ class MainWindow(QMainWindow):
     def _tray_icon(self):
         self.tray_icon = None
         if QSystemTrayIcon.isSystemTrayAvailable():
-            t = QSystemTrayIcon(icon("region"), self)
+            t = QSystemTrayIcon(app_icon(), self)
             m = QMenu()
             m.addAction("Capture Region (Print Screen)", lambda: self.capture("region"))
             m.addAction("Capture Window", lambda: self.capture("window"))
             m.addAction("Capture Full Screen", lambda: self.capture("fullscreen"))
             m.addSeparator()
-            m.addAction("Show SnapTray", self.showNormal)
+            m.addAction("Show SnapTray", self._restore_window)
             m.addAction("Quit", QApplication.quit)
             t.setContextMenu(m)
+            t.activated.connect(self._on_tray_activated)
             t.show()
             self.tray_icon = t
+
+    def _init_windows_hotkey(self):
+        if sys.platform != "win32":
+            return
+        from .win_hotkey import WinHotkeyManager
+        self._win_hotkey = WinHotkeyManager(self)
+        self._win_hotkey.triggered.connect(lambda: self.capture("region"))
+        self._register_windows_hotkey()
+
+    def _register_windows_hotkey(self):
+        if self._win_hotkey is None:
+            return
+        sc = self.settings.capture_shortcut or "Print"
+        ok, active, msg = self._win_hotkey.register(sc, allow_fallback=True)
+        if ok and active:
+            self.act_region.setToolTip(f"Capture region ({active})")
+        if msg and self._win_hotkey.used_fallback:
+            self.statusBar().showMessage(msg, 8000)
+
+    def _restore_window(self):
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+
+    def _on_tray_activated(self, reason):
+        if reason in (QSystemTrayIcon.ActivationReason.Trigger,
+                      QSystemTrayIcon.ActivationReason.DoubleClick):
+            self._restore_window()
+
 
     def _on_sidebar_filter(self, key):
         """Clicking a Date/Folder/Tag in the sidebar shows all matching images."""
@@ -229,9 +264,11 @@ class MainWindow(QMainWindow):
         self.editor.refresh_tray()
 
     def open_settings(self):
-        if SettingsDialog(self.settings, self).exec():
+        hk_status = self._win_hotkey.status_message if self._win_hotkey is not None else ""
+        if qt_exec(SettingsDialog(self.settings, self, hotkey_status=hk_status)):
             self.engine.preferred = self.settings.backend
             self.act_region.setShortcut(QKeySequence(self.settings.capture_shortcut or "Print"))
+            self._register_windows_hotkey()
             self._fill_profiles()
 
     # ---------------------------------------------------------------- capture
@@ -492,7 +529,12 @@ class MainWindow(QMainWindow):
             # Wayland compositors map the overlay reliably when shown fullscreen.
             ov.showFullScreen()
         else:
+            geo = virtual_desktop_geometry()
+            if geo.isValid() and not geo.isEmpty():
+                ov.setGeometry(geo)
             ov.show()
+            if sys.platform == "win32" and geo.isValid() and not geo.isEmpty():
+                ov.setGeometry(geo)
         ov.raise_()
         ov.activateWindow()
         ov.setFocus()
@@ -529,6 +571,8 @@ class MainWindow(QMainWindow):
             self.add_capture(img, title=Path(path).stem, source="file", action="editor")
 
     def closeEvent(self, e):
+        if getattr(self, "_win_hotkey", None) is not None:
+            self._win_hotkey.unregister()
         self.editor.shutdown()
         self.settings.save()
         super().closeEvent(e)

@@ -3,8 +3,8 @@ from __future__ import annotations
 
 from functools import lru_cache
 
-from PyQt6.QtCore import QPointF, QRectF, Qt
-from PyQt6.QtGui import QColor, QFont, QIcon, QPainter, QPen, QPixmap, QPolygonF
+from .qt import QPointF, QRectF, Qt
+from .qt import QColor, QFont, QIcon, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
 
 INK = QColor("#3c4043")
 RED = QColor("#E53935")
@@ -170,3 +170,96 @@ def color_icon(color: QColor, size: int = 18) -> QIcon:
         p.drawLine(2, size - 2, size - 2, 2)
     p.end()
     return QIcon(pm)
+
+
+# SnapTray app logo: dark navy rounded square, cyan viewfinder corner brackets and a
+# cyan lightning bolt. Kept in sync with assets/snaptray.svg (desktop / package icons).
+APP_LOGO_SVG = """<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <rect x="16" y="16" width="480" height="480" rx="94" ry="94" fill="#07101f"/>
+  <g fill="none" stroke="#00ccfe" stroke-width="26" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M106.5 164 L106.5 116 A15 15 0 0 1 121.5 101 L169.5 101"/>
+    <path d="M402.5 164 L402.5 116 A15 15 0 0 0 387.5 101 L339.5 101"/>
+    <path d="M106.5 334 L106.5 382 A15 15 0 0 0 121.5 397 L169.5 397"/>
+    <path d="M402.5 334 L402.5 382 A15 15 0 0 1 387.5 397 L339.5 397"/>
+  </g>
+  <path fill="#00ccfe" d="M294.5 122.2 L271.9 221.5 L333.6 221.5 L219.8 375.8 L239.8 275.1 L179.8 275.1 Z"/>
+</svg>
+"""
+
+APP_ICON_SIZES = (16, 20, 24, 32, 40, 48, 64, 128, 256)
+
+# Bracket centre-lines in the 512 logo space: (start, corner entry, arc end, end, arc sweep).
+_BRACKETS = (
+    ((106.5, 164.0), (106.5, 116.0), (121.5, 101.0), (169.5, 101.0)),
+    ((405.5, 164.0), (405.5, 116.0), (390.5, 101.0), (339.5, 101.0)),
+    ((106.5, 334.0), (106.5, 382.0), (121.5, 397.0), (169.5, 397.0)),
+    ((405.5, 334.0), (405.5, 382.0), (390.5, 397.0), (339.5, 397.0)),
+)
+_BOLT = ((294.5, 122.2), (271.9, 221.5), (333.6, 221.5), (219.8, 375.8), (239.8, 275.1), (179.8, 275.1))
+
+
+def _paint_app_logo_fallback(pm: QPixmap, size: int) -> None:
+    """QPainter drawing of the same logo, used only if QtSvg is unavailable."""
+    k = size / 512.0
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.scale(k, k)
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QColor("#07101f"))
+    p.drawRoundedRect(QRectF(16, 16, 480, 480), 94, 94)
+    pen = QPen(QColor("#00ccfe"), 26)
+    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+    pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+    p.setPen(pen)
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    for (sx, sy), (cx, cy), (ax, ay), (ex, ey) in _BRACKETS:
+        path = QPainterPath(QPointF(sx, sy))
+        path.lineTo(cx, cy)
+        # quarter-circle corner of radius 15
+        r = 15.0
+        left = min(cx, ax) if cx != ax else cx - r
+        top = min(cy, ay) if cy != ay else cy - r
+        rect = QRectF(left, top, 2 * r, 2 * r)
+        import math
+        start = math.degrees(math.atan2(-(cy - rect.center().y()), cx - rect.center().x()))
+        end = math.degrees(math.atan2(-(ay - rect.center().y()), ax - rect.center().x()))
+        sweep = end - start
+        while sweep <= -180:
+            sweep += 360
+        while sweep > 180:
+            sweep -= 360
+        path.arcTo(rect, start, sweep)
+        path.lineTo(ex, ey)
+        p.drawPath(path)
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QColor("#00ccfe"))
+    p.drawPolygon(QPolygonF([QPointF(x, y) for x, y in _BOLT]))
+    p.end()
+
+
+def app_logo_pixmap(size: int = 256) -> QPixmap:
+    """Render the SnapTray logo into a transparent pixmap of *size* x *size* pixels."""
+    pm = QPixmap(size, size)
+    pm.fill(Qt.GlobalColor.transparent)
+    try:
+        from .qt import QByteArray, QSvgRenderer
+        renderer = QSvgRenderer(QByteArray(APP_LOGO_SVG.encode("utf-8")))
+        if renderer.isValid():
+            p = QPainter(pm)
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            renderer.render(p)
+            p.end()
+            return pm
+    except Exception:
+        pass
+    _paint_app_logo_fallback(pm, size)
+    return pm
+
+
+@lru_cache(maxsize=1)
+def app_icon() -> QIcon:
+    """The SnapTray application icon (window titlebar, taskbar, system tray)."""
+    ic = QIcon()
+    for s in APP_ICON_SIZES:
+        ic.addPixmap(app_logo_pixmap(s))
+    return ic

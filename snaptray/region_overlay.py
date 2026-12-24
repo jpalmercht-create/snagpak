@@ -5,9 +5,9 @@ emits it. Escape or a right-click cancels. There is no separate Capture button.
 """
 from __future__ import annotations
 
-from PyQt6.QtCore import QPoint, QRect, Qt, pyqtSignal
-from PyQt6.QtGui import QColor, QFont, QGuiApplication, QImage, QPainter, QPen, QPixmap
-from PyQt6.QtWidgets import QWidget
+from .qt import event_point, QPoint, QRect, Qt, pyqtSignal
+from .qt import QColor, QFont, QGuiApplication, QImage, QPainter, QPen, QPixmap
+from .qt import QWidget
 
 MIN_REGION = 4  # logical pixels; smaller drags are treated as accidental clicks
 
@@ -69,12 +69,12 @@ class RegionCaptureOverlay(QWidget):
             self.cancel()
             return
         if e.button() == Qt.MouseButton.LeftButton:
-            self._start = e.position().toPoint()
+            self._start = event_point(e)
             self._current = QPoint(self._start)
             self.update()
 
     def mouseMoveEvent(self, e):
-        self._cursor = e.position().toPoint()
+        self._cursor = event_point(e)
         if self._start is not None:
             self._current = QPoint(self._cursor)
         self.update()
@@ -82,7 +82,7 @@ class RegionCaptureOverlay(QWidget):
     def mouseReleaseEvent(self, e):
         if e.button() != Qt.MouseButton.LeftButton or self._start is None:
             return
-        self._current = e.position().toPoint()
+        self._current = event_point(e)
         sel = self.selection_rect()
         self._start = None
         if sel.width() < MIN_REGION or sel.height() < MIN_REGION:

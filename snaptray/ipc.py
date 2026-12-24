@@ -8,9 +8,10 @@ from __future__ import annotations
 
 import json
 import os
+import time
 
-from PyQt6.QtCore import QObject, pyqtSignal
-from PyQt6.QtNetwork import QLocalServer, QLocalSocket
+from .qt import QCoreApplication, QObject, QTimer, pyqtSignal
+from .qt import QLocalServer, QLocalSocket
 
 CONNECT_TIMEOUT_MS = 400
 WRITE_TIMEOUT_MS = 1000
@@ -22,8 +23,14 @@ def default_server_name() -> str:
         return override
     try:
         uid = os.getuid()
-    except AttributeError:  # pragma: no cover - non-Unix
-        uid = 0
+    except AttributeError:  # Windows: no uid; use the user name
+        import getpass
+        import re
+        try:
+            user = getpass.getuser()
+        except Exception:
+            user = os.environ.get("USERNAME") or "user"
+        uid = re.sub(r"[^A-Za-z0-9_.-]", "_", user)
     return f"snaptray-ipc-{uid}"
 
 
@@ -56,11 +63,42 @@ def send_to_running_instance(payload: bytes, name: str | None = None) -> bool:
         return False
     sock.write(payload)
     sock.flush()
-    sock.waitForBytesWritten(WRITE_TIMEOUT_MS)
+    # Wait until every byte has left this socket before closing it. On Windows,
+    # QLocalServer named pipes are created with a zero-byte buffer, so the
+    # overlapped write only completes once the running instance has actually
+    # read the data. waitForBytesWritten() alone blocks without letting this
+    # thread's event loop run, so when the server lives in the same thread (unit
+    # tests) it could never accept/read and the pending write was cancelled when
+    # the socket was destroyed, losing the command. Pump events while waiting so
+    # a same-thread server (and the client's own completion callbacks) can run;
+    # for a separate running instance this simply returns as soon as it reads.
+    _wait_until_written(sock, WRITE_TIMEOUT_MS)
     sock.disconnectFromServer()
-    if sock.state() != QLocalSocket.LocalSocketState.UnconnectedState:
-        sock.waitForDisconnected(WRITE_TIMEOUT_MS)
+    deadline = time.monotonic() + WRITE_TIMEOUT_MS / 1000.0
+    while (sock.state() != QLocalSocket.LocalSocketState.UnconnectedState
+           and time.monotonic() < deadline):
+        # ClosingState: Qt closes once the remaining bytes are written.
+        _process_events()
+        if sock.bytesToWrite() > 0:
+            sock.waitForBytesWritten(20)
+        elif sock.state() != QLocalSocket.LocalSocketState.UnconnectedState:
+            sock.waitForDisconnected(20)
     return True
+
+
+def _process_events() -> None:
+    app = QCoreApplication.instance()
+    if app is not None:
+        app.processEvents()
+
+
+def _wait_until_written(sock: QLocalSocket, timeout_ms: int) -> bool:
+    deadline = time.monotonic() + timeout_ms / 1000.0
+    while sock.bytesToWrite() > 0 and time.monotonic() < deadline:
+        _process_events()
+        if sock.bytesToWrite() > 0:
+            sock.waitForBytesWritten(20)
+    return sock.bytesToWrite() == 0
 
 
 class SingleInstanceServer(QObject):
@@ -75,6 +113,25 @@ class SingleInstanceServer(QObject):
         self._clients: list[QLocalSocket] = []
         self._buffers: dict[int, bytes] = {}
         self.listening = False
+        # Qt 5 on Windows does not always emit readyRead/disconnected for a named-pipe
+        # client that writes and disconnects quickly, so poll connected clients too.
+        self._poll = QTimer(self)
+        self._poll.setInterval(40)
+        self._poll.timeout.connect(self._poll_clients)
+
+    def _poll_clients(self):
+        for sock in list(self._clients):
+            try:
+                if sock.bytesAvailable():
+                    self._on_ready_read(sock)
+                if (sock.state() == QLocalSocket.LocalSocketState.UnconnectedState
+                        and sock in self._clients):
+                    self._on_disconnected(sock)
+            except RuntimeError:
+                if sock in self._clients:
+                    self._clients.remove(sock)
+        if not self._clients:
+            self._poll.stop()
 
     def listen(self) -> bool:
         if self.server.listen(self.name):
@@ -99,6 +156,8 @@ class SingleInstanceServer(QObject):
             if sock is None:
                 continue
             self._clients.append(sock)
+            if not self._poll.isActive():
+                self._poll.start()
             self._buffers[id(sock)] = b""
             sock.readyRead.connect(lambda s=sock: self._on_ready_read(s))
             sock.disconnected.connect(lambda s=sock: self._on_disconnected(s))

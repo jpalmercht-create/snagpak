@@ -1,9 +1,9 @@
 """Built-in stamp library picker dialog (v3.4)."""
 from __future__ import annotations
 
-from PyQt6.QtCore import QSize, Qt, pyqtSignal
-from PyQt6.QtGui import QIcon, QPixmap
-from PyQt6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QHBoxLayout, QLabel, QLineEdit,
+from .qt import QSize, Qt, pyqtSignal
+from .qt import QIcon, QPixmap
+from .qt import (QComboBox, QDialog, QDialogButtonBox, QHBoxLayout, QLabel, QLineEdit,
                              QListView, QListWidget, QListWidgetItem, QVBoxLayout)
 
 from . import stamps

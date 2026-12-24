@@ -10,8 +10,8 @@ import random
 from collections import deque
 
 from PIL import Image, ImageEnhance, ImageFilter, ImageOps
-from PyQt6.QtCore import QPoint, QPointF, QRect, Qt
-from PyQt6.QtGui import QColor, QImage, QPainter, QPainterPath, QPolygonF
+from .qt import QPoint, QPointF, QRect, Qt
+from .qt import QColor, QImage, QPainter, QPainterPath, QPolygonF
 
 FMT = QImage.Format.Format_ARGB32_Premultiplied
 

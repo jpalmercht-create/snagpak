@@ -4,9 +4,9 @@ from __future__ import annotations
 import calendar
 import json
 
-from PyQt6.QtCore import QMimeData, QSize, Qt, pyqtSignal
-from PyQt6.QtGui import QIcon, QPixmap
-from PyQt6.QtWidgets import (QAbstractItemView, QComboBox, QFileDialog, QFormLayout, QHBoxLayout,
+from .qt import qt_exec, event_point, QMimeData, QSize, Qt, pyqtSignal
+from .qt import QIcon, QPixmap
+from .qt import (QAbstractItemView, QComboBox, QFileDialog, QFormLayout, QHBoxLayout,
                              QInputDialog, QLabel, QLineEdit, QListView, QListWidget, QListWidgetItem,
                              QMenu, QMessageBox, QPushButton, QSplitter, QTreeWidget, QTreeWidgetItem,
                              QVBoxLayout, QWidget)
@@ -56,7 +56,7 @@ class Sidebar(QTreeWidget):
         e.acceptProposedAction() if e.mimeData().hasFormat(MIME) else e.ignore()
 
     def dragMoveEvent(self, e):
-        it = self.itemAt(e.position().toPoint())
+        it = self.itemAt(event_point(e))
         d = it.data(0, ROLE) if it else None
         if d and d[0] == "folder":
             e.acceptProposedAction()
@@ -64,7 +64,7 @@ class Sidebar(QTreeWidget):
             e.ignore()
 
     def dropEvent(self, e):
-        it = self.itemAt(e.position().toPoint())
+        it = self.itemAt(event_point(e))
         d = it.data(0, ROLE) if it else None
         if d and d[0] == "folder" and e.mimeData().hasFormat(MIME):
             ids = json.loads(bytes(e.mimeData().data(MIME)).decode())
@@ -234,7 +234,7 @@ class LibrarySidebarPanel(QWidget):
                 self.filter_selected.emit(("date", "all")),
                 self.changed.emit(),
             ))
-        m.exec(self.tree.mapToGlobal(pos))
+        qt_exec(m, self.tree.mapToGlobal(pos))
 
 
 class LibraryView(QWidget):
@@ -506,7 +506,7 @@ class LibraryView(QWidget):
         m.addAction("Add Tag...", lambda: self._prompt_tag(ids))
         m.addAction("Export...", self._export_selected)
         m.addAction("Delete", self._delete_selected)
-        m.exec(self.grid.mapToGlobal(pos))
+        qt_exec(m, self.grid.mapToGlobal(pos))
 
     def _prompt_tag(self, ids):
         n, ok = QInputDialog.getText(self, "Add Tag", "Tag(s), comma separated:")

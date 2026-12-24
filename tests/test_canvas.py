@@ -1,6 +1,6 @@
-from PyQt6.QtCore import QPoint, QPointF, QRect, QRectF, Qt
-from PyQt6.QtGui import QColor
-from PyQt6.QtTest import QTest
+from snaptray.qt import QPoint, QPointF, QRect, QRectF, Qt
+from snaptray.qt import QColor
+from snaptray.qt import QTest
 
 from conftest import make_image
 from snaptray import effects
@@ -35,8 +35,8 @@ def test_add_move_undo_redo(scene):
 
 
 def drag(qapp, view, a, b):
-    from PyQt6.QtCore import QEvent, QPointF
-    from PyQt6.QtGui import QMouseEvent
+    from snaptray.qt import QEvent, QPointF
+    from snaptray.qt import QMouseEvent
     vp = view.viewport()
     L, N = Qt.MouseButton.LeftButton, Qt.MouseButton.NoButton
     mods = Qt.KeyboardModifier.NoModifier
@@ -45,7 +45,7 @@ def drag(qapp, view, a, b):
                                (QEvent.Type.MouseMove, b, N, L),
                                (QEvent.Type.MouseButtonRelease, b, L, N)):
         p = QPointF(pt)
-        qapp.sendEvent(vp, QMouseEvent(typ, p, vp.mapToGlobal(p), btn, btns, mods))
+        qapp.sendEvent(vp, QMouseEvent(typ, p, QPointF(vp.mapToGlobal(p.toPoint())), btn, btns, mods))
     qapp.processEvents()
 
 
@@ -127,8 +127,8 @@ def test_crop_overlay_apply_and_undo(scene):
 
 
 def test_crop_escape_cancels(scene):
-    from PyQt6.QtGui import QKeyEvent
-    from PyQt6.QtCore import QEvent
+    from snaptray.qt import QKeyEvent
+    from snaptray.qt import QEvent
     scene.set_tool("crop")
     scene.keyPressEvent(QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Escape, Qt.KeyboardModifier.NoModifier))
     assert scene.tool == "select" and scene.base_image.width() == 200
@@ -260,7 +260,7 @@ def test_item_resize_handle(scene):
 
 def test_export_formats(scene, tmp_path):
     from snaptray.editor import export_image
-    from PyQt6.QtGui import QImage
+    from snaptray.qt import QImage
     img = scene.render_composite()
     for ext in ("png", "jpg", "webp"):
         p = tmp_path / f"out.{ext}"

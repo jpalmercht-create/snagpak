@@ -1,9 +1,9 @@
 """Color swatch picker (with custom QColorDialog) and floating Hover Edit Box."""
 from __future__ import annotations
 
-from PyQt6.QtCore import QPoint, Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QColor
-from PyQt6.QtWidgets import (QCheckBox, QColorDialog, QComboBox, QDoubleSpinBox, QFontComboBox,
+from .qt import qt_exec, QPoint, Qt, QTimer, pyqtSignal
+from .qt import QColor
+from .qt import (QCheckBox, QColorDialog, QComboBox, QDoubleSpinBox, QFontComboBox,
                              QFrame, QGridLayout, QHBoxLayout, QLabel, QMenu, QPushButton,
                              QSlider, QSpinBox, QToolButton, QVBoxLayout, QWidget, QWidgetAction)
 
@@ -130,7 +130,7 @@ class ColorSwatchButton(QToolButton):
         wa.setDefaultWidget(holder)
         menu.addAction(wa)
         try:
-            menu.exec(self.mapToGlobal(QPoint(0, self.height())))
+            qt_exec(menu, self.mapToGlobal(QPoint(0, self.height())))
         finally:
             self._popup_open = False
 

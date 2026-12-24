@@ -1,7 +1,7 @@
 """New Blank Canvas: Canvas bar mode toggle (Edit Canvas | New Blank Canvas),
 1280x720 white default, transparent / custom background, saved like a screenshot."""
 import pytest
-from PyQt6.QtGui import QColor, QImage
+from snaptray.qt import QColor, QImage
 
 from snaptray.config import Settings
 from snaptray.library import Library

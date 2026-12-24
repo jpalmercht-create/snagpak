@@ -62,6 +62,16 @@
     <binary>snaptray</binary>
   </provides>
   <releases>
+    <release version="3.4.7" date="2026-12-24">
+      <description>
+        <p>Windows support and new branding:</p>
+        <ul>
+          <li>Windows 8.1, 10 and 11 support, with a per-user installer and a portable zip, native Windows screen capture and a global Print Screen hotkey.</li>
+          <li>New SnapTray logo and branding across all app icons, the system tray and the README.</li>
+          <li>Windows: fixed single-instance command forwarding and SnapTray.exe --version in the windowed build.</li>
+        </ul>
+      </description>
+    </release>
     <release version="3.4.6" date="2026-12-24">
       <description>
         <p>Bug fix:</p>

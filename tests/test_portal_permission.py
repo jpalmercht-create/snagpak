@@ -4,8 +4,8 @@ from __future__ import annotations
 import subprocess
 
 import pytest
-from PyQt6.QtGui import QColor, QImage
-from PyQt6.QtWidgets import QApplication
+from snaptray.qt import QColor, QImage
+from snaptray.qt import QApplication
 
 from snaptray import capture as cap
 
