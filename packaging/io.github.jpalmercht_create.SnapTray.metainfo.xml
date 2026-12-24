@@ -62,6 +62,11 @@
     <binary>snaptray</binary>
   </provides>
   <releases>
+    <release version="3.4.3" date="2026-12-23">
+      <description>
+        <p>Packaging fix: the desktop entry now declares desktop-entry specification version 1.4, for compatibility with packaging tools on Ubuntu 22.04 and later. No changes to app behavior.</p>
+      </description>
+    </release>
     <release version="3.4.2" date="2026-12-23">
       <description>
         <p>Adds Flatpak and Flathub support under the app ID io.github.jpalmercht_create.SnapTray, built on the Freedesktop 25.08 runtime with pinned PyQt6 and Pillow wheels for x86_64 and aarch64.</p>

@@ -4,6 +4,12 @@ All notable changes to SnapTray are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses [Semantic Versioning](https://semver.org/).
 
+## [3.4.3] - 2026-12-23
+
+### Fixed
+
+- Desktop entry compatibility: packaging/snaptray.desktop now declares desktop-entry specification Version=1.4 instead of 1.5, so desktop-file-validate on Ubuntu 22.04 accepts it and the release build on Ubuntu 22.04 succeeds.
+
 ## [3.4.2] - 2026-12-23
 
 ### Added
