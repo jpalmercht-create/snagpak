@@ -87,8 +87,11 @@ def build_deb(ver: str, out: Path) -> Path:
     shutil.copy2(ROOT / "assets/snaptray.svg", d / "snaptray.svg")
     d = root / "usr/share/metainfo"
     d.mkdir(parents=True)
-    shutil.copy2(ROOT / "packaging/io.github.snaptray.SnapTray.metainfo.xml",
-                 d / "io.github.snaptray.SnapTray.metainfo.xml")
+    # .deb installs snaptray.desktop, so point <launchable> at that desktop file.
+    meta = (ROOT / "packaging/io.github.jpalmercht_create.SnapTray.metainfo.xml").read_text()
+    meta = meta.replace('<launchable type="desktop-id">io.github.jpalmercht_create.SnapTray.desktop</launchable>',
+                        '<launchable type="desktop-id">snaptray.desktop</launchable>')
+    (d / "io.github.jpalmercht_create.SnapTray.metainfo.xml").write_text(meta)
     doc = root / "usr/share/doc/snaptray"
     doc.mkdir(parents=True)
     with gzip.GzipFile(doc / "changelog.gz", "wb", mtime=0) as gz:

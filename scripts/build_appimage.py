@@ -232,8 +232,12 @@ def assemble_appdir(bundle: Path, work: Path) -> Path:
     shutil.copy2(appdir / "snaptray.png", appdir / ".DirIcon")
     meta = appdir / "usr" / "share" / "metainfo"
     meta.mkdir(parents=True)
-    shutil.copy2(ROOT / "packaging" / "io.github.snaptray.SnapTray.metainfo.xml",
-                 meta / "io.github.snaptray.SnapTray.metainfo.xml")
+    # The AppImage ships snaptray.desktop, so point <launchable> at that desktop file.
+    meta_text = (ROOT / "packaging" / "io.github.jpalmercht_create.SnapTray.metainfo.xml").read_text()
+    meta_text = meta_text.replace(
+        '<launchable type="desktop-id">io.github.jpalmercht_create.SnapTray.desktop</launchable>',
+        '<launchable type="desktop-id">snaptray.desktop</launchable>')
+    (meta / "io.github.jpalmercht_create.SnapTray.metainfo.xml").write_text(meta_text)
     if shutil.which("desktop-file-validate"):
         run(["desktop-file-validate", appdir / "snaptray.desktop"])
     return appdir

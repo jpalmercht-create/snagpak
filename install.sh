@@ -10,7 +10,7 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
-APP_ID="io.github.snaptray.SnapTray"
+APP_ID="io.github.jpalmercht_create.SnapTray"
 BIN_DIR="$HOME/.local/bin"
 APPS_DIR="$HOME/.local/share/applications"
 ICON_SVG="$HOME/.local/share/icons/hicolor/scalable/apps/snaptray.svg"
@@ -133,7 +133,9 @@ chmod +x "$BIN_DIR/snaptray"
 
 cp "$HERE/assets/snaptray.svg" "$ICON_SVG"
 cp "$HERE/assets/snaptray-256.png" "$ICON_PNG_DIR/snaptray.png"
-cp "$HERE/packaging/$APP_ID.metainfo.xml" "$META_DIR/$APP_ID.metainfo.xml"
+# install.sh installs snaptray.desktop, so point <launchable> at that desktop file.
+sed -e 's|<launchable type="desktop-id">io.github.jpalmercht_create.SnapTray.desktop</launchable>|<launchable type="desktop-id">snaptray.desktop</launchable>|' \
+    "$HERE/packaging/$APP_ID.metainfo.xml" > "$META_DIR/$APP_ID.metainfo.xml"
 
 # Use absolute paths so the launcher works even when ~/.local/bin is not on PATH.
 sed -e "s|^Exec=snaptray|Exec=$BIN_DIR/snaptray|" "$HERE/packaging/snaptray.desktop" \

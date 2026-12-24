@@ -1,0 +1,124 @@
+# Flatpak manifest for SnapTray (Flathub app ID io.github.jpalmercht_create.SnapTray).
+#
+# Runtime: org.freedesktop.Platform 25.08 (Python 3.13). PyQt6, PyQt6-Qt6, PyQt6-sip
+# and Pillow are installed from pinned PyPI manylinux wheels, so nothing is compiled.
+#
+# Build locally (from the repository root):
+#   flatpak install flathub org.freedesktop.Platform//25.08 org.freedesktop.Sdk//25.08
+#   flatpak-builder --user --force-clean --disable-rofiles-fuse build-dir \
+#       packaging/flatpak/io.github.jpalmercht_create.SnapTray.yml
+#   flatpak-builder --run build-dir packaging/flatpak/io.github.jpalmercht_create.SnapTray.yml snaptray --version
+#
+# Flathub builds from its own copy of this manifest, so the source below must be a
+# git tag/commit (not a local directory) when submitting. Replace the "dir" source
+# with, for example:
+#   - type: git
+#     url: https://github.com/jpalmercht-create/snaptray.git
+#     tag: vX.Y.Z
+#     commit: <full commit hash of that tag>
+app-id: io.github.jpalmercht_create.SnapTray
+runtime: org.freedesktop.Platform
+runtime-version: '25.08'
+sdk: org.freedesktop.Sdk
+command: snaptray
+finish-args:
+  # Display
+  - --share=ipc
+  - --socket=fallback-x11
+  - --socket=wayland
+  - --device=dri
+  # Screen capture goes through the XDG Desktop Portal (org.freedesktop.portal.Screenshot).
+  # Sandboxed apps can always talk to the desktop portal, so no --talk-name is needed
+  # (the Flathub linter flags an unnecessary --talk-name=org.freedesktop.portal.Desktop).
+  # Capture library lives in ~/Pictures/SnapTray
+  - --filesystem=xdg-pictures/SnapTray:create
+cleanup:
+  - /include
+  - /lib/pkgconfig
+  - '*.pyc'
+  - __pycache__
+modules:
+  # PyQt6's QtNetwork (used by the single-instance IPC) links libgssapi_krb5, which the
+  # Freedesktop runtime does not ship, so MIT Kerberos is built from source here.
+  - name: krb5
+    buildsystem: simple
+    subdir: src
+    build-options:
+      prefix: /app
+    build-commands:
+      - ./configure --prefix=/app --disable-static --without-ldap --without-libedit --without-readline --without-keyutils --localstatedir=/var --sysconfdir=/etc
+      - make -j${FLATPAK_BUILDER_N_JOBS}
+      - make install
+    post-install:
+      - rm -rf /app/bin /app/sbin /app/share/man /app/include /app/lib/pkgconfig
+    cleanup:
+      - /bin
+      - /sbin
+      - /include
+      - /share/man
+      - /lib/pkgconfig
+    sources:
+      - type: archive
+        url: https://kerberos.org/dist/krb5/1.22/krb5-1.22.5.tar.gz
+        sha256: b46a99a5e56ea8f027e9315dd0a149f37b72257d56c61d415d6293d43674f43d
+
+  - name: python3-pillow
+    buildsystem: simple
+    build-commands:
+      - pip3 install --verbose --no-index --find-links=. --prefix=${FLATPAK_DEST} pillow
+    sources:
+      - type: file
+        url: https://files.pythonhosted.org/packages/ef/fe/f5cdaa2d1c4086e757430f368c271a58ee29cfe7378e7ae7b9d964015c25/pillow-13.0.0-cp313-cp313-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl
+        sha256: 5f56499c1a74d2b862beb0c33b8016f99d095858455df9d21583bbbc1c15b582
+        only-arches: [x86_64]
+      - type: file
+        url: https://files.pythonhosted.org/packages/fb/3c/cd0770e96d20bfd990db024bcbd43897ff3e88da1f4782cf90ea231b1d4f/pillow-13.0.0-cp313-cp313-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl
+        sha256: 19b66ca0a4d25cc0200b381ce824c7ea090db61427315e73cfb05dbf1b35c369
+        only-arches: [aarch64]
+
+  - name: python3-pyqt6
+    buildsystem: simple
+    build-commands:
+      - pip3 install --verbose --no-index --find-links=. --prefix=${FLATPAK_DEST} PyQt6-Qt6 PyQt6-sip PyQt6
+    sources:
+      - type: file
+        url: https://files.pythonhosted.org/packages/0c/4c/5c0afc82bec7248449da21771dbb02e34c91b513cb8744521cc7f4ac4c44/pyqt6-6.12.2-cp310-abi3-manylinux_2_34_x86_64.whl
+        sha256: aa4248c59ce457e597cc78efcbd2c16eafa072c875c865acda21de590548a03a
+        only-arches: [x86_64]
+      - type: file
+        url: https://files.pythonhosted.org/packages/f7/eb/4540b5d63a68629b62acb02c4163becdd8d41dca6784fa0fc7feffec6ca5/pyqt6_qt6-6.12.1-py3-none-manylinux_2_34_x86_64.whl
+        sha256: 33208952342131e0477a461e31c654b679fa71b2b32af96422587ed0ea3e47ca
+        only-arches: [x86_64]
+      - type: file
+        url: https://files.pythonhosted.org/packages/f5/35/4aa57564e43b4bfb7ee869f4351fe666358e408f2518c1ab4bb651cdf7e6/pyqt6_sip-13.13.2-cp313-cp313-manylinux1_x86_64.manylinux_2_5_x86_64.whl
+        sha256: 1adf95358811549233140c56c80c63150df03b334360007b03809a60e4df8e18
+        only-arches: [x86_64]
+      - type: file
+        url: https://files.pythonhosted.org/packages/99/e8/bc0bfc455de995781c9073a635ae1af81aea4e35a1d877d978af9a905430/pyqt6-6.12.2-cp310-abi3-manylinux_2_39_aarch64.whl
+        sha256: 34606ea4c85960b2ee2491af0e3a7864ed1b7b2c49392c8a6388da5054d3f649
+        only-arches: [aarch64]
+      - type: file
+        url: https://files.pythonhosted.org/packages/4d/92/f38f9a1fe007458cce9d2936bfdae57851bc3c3f0c8412923a73c24d00b0/pyqt6_qt6-6.12.1-py3-none-manylinux_2_39_aarch64.whl
+        sha256: d33dbe32aa5bd9d49dba3ca65b1b96875bf9888447ec3b291253725cad5b7cb2
+        only-arches: [aarch64]
+      - type: file
+        url: https://files.pythonhosted.org/packages/9a/a9/db44275d3e1a7a79c98d0856c0ff0d81e8e935ebb8a02a0ca246e5318dba/pyqt6_sip-13.13.2-cp313-cp313-manylinux_2_17_aarch64.manylinux2014_aarch64.whl
+        sha256: f0b24d6b32a085c15cebebff5081eb2f0e40c152f86109bb55bd55f803a2c9ba
+        only-arches: [aarch64]
+
+  - name: snaptray
+    buildsystem: simple
+    build-commands:
+      - install -d ${FLATPAK_DEST}/lib/snaptray ${FLATPAK_DEST}/bin
+      - cp -r snaptray ${FLATPAK_DEST}/lib/snaptray/
+      - install -Dm755 packaging/flatpak/snaptray.sh ${FLATPAK_DEST}/bin/snaptray
+      - install -Dm644 packaging/snaptray.desktop ${FLATPAK_DEST}/share/applications/${FLATPAK_ID}.desktop
+      - desktop-file-edit --set-icon=${FLATPAK_ID} ${FLATPAK_DEST}/share/applications/${FLATPAK_ID}.desktop
+      - install -Dm644 assets/snaptray.svg ${FLATPAK_DEST}/share/icons/hicolor/scalable/apps/${FLATPAK_ID}.svg
+      - install -Dm644 assets/snaptray-256.png ${FLATPAK_DEST}/share/icons/hicolor/256x256/apps/${FLATPAK_ID}.png
+      - install -Dm644 assets/snaptray-128.png ${FLATPAK_DEST}/share/icons/hicolor/128x128/apps/${FLATPAK_ID}.png
+      - install -Dm644 packaging/io.github.jpalmercht_create.SnapTray.metainfo.xml ${FLATPAK_DEST}/share/metainfo/${FLATPAK_ID}.metainfo.xml
+      - install -Dm644 LICENSE ${FLATPAK_DEST}/share/licenses/${FLATPAK_ID}/LICENSE
+    sources:
+      - type: dir
+        path: ../..

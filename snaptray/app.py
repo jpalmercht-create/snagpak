@@ -21,7 +21,9 @@ def main(argv=None) -> int:
     app = QApplication([sys.argv[0], *qt_args])
     app.setApplicationName("snaptray")
     app.setApplicationDisplayName(APP_NAME)
-    app.setDesktopFileName("snaptray")
+    # Inside Flatpak the desktop entry is installed as <app-id>.desktop.
+    app.setDesktopFileName(os.environ.get("FLATPAK_ID") or "snaptray"
+                           if os.path.exists("/.flatpak-info") else "snaptray")
 
     from .ipc import SingleInstanceServer, default_server_name, encode_message, send_to_running_instance
 

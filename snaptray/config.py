@@ -51,6 +51,8 @@ class Settings:
     auto_open_editor: bool = True
     backend: str = "auto"                  # auto | portal | gnome-screenshot | grim | spectacle | qt
     capture_shortcut: str = "Print"
+    # Flatpak only: True once GNOME's one-time screenshot permission dialog was allowed.
+    flatpak_portal_granted: bool = False
 
     # Shared / general defaults
     stroke: str = "#FFE53935"

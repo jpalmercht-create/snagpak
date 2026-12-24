@@ -4,6 +4,17 @@ All notable changes to SnapTray are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses [Semantic Versioning](https://semver.org/).
 
+## [3.4.2] - 2026-12-23
+
+### Added
+
+- Flatpak build and Flathub metadata under the app ID io.github.jpalmercht_create.SnapTray, on the Freedesktop 25.08 runtime with pinned PyQt6 and Pillow wheels for x86_64 and aarch64.
+- Store screenshots for the Flathub listing in docs/screenshots/.
+
+### Fixed
+
+- First screenshot capture inside the Flatpak sandbox on GNOME Wayland: SnapTray asks for screenshot permission while its window is still focused so GNOME can show its one-time "Allow" dialog, then hides and takes the clean capture. The .deb, AppImage and source installs are unchanged.
+
 ## [3.4.1] - 2026-12-23
 
 ### Added

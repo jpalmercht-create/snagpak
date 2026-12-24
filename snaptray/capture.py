@@ -34,6 +34,11 @@ PORTAL_IFACE = "org.freedesktop.portal.Screenshot"
 REQUEST_IFACE = "org.freedesktop.portal.Request"
 
 
+def is_flatpak() -> bool:
+    """True when SnapTray runs inside a Flatpak sandbox."""
+    return os.path.exists("/.flatpak-info")
+
+
 class CaptureError(RuntimeError):
     pass
 
@@ -165,7 +170,9 @@ class PortalBackend:
         except Exception:
             return False
 
-    def capture(self, mode: str, interactive: bool | None = None) -> QImage:
+    def capture(self, mode: str, interactive: bool | None = None,
+                timeout_ms: int | None = None) -> QImage:
+        """timeout_ms overrides how long to wait for a non-interactive response."""
         token = f"snaptray{int(time.time() * 1000)}{os.getpid()}"
         if interactive is None:
             interactive = mode in ("region", "window")
@@ -185,6 +192,8 @@ class PortalBackend:
             t.subscribe(handle, on_response)     # older portals return another path
         if "code" not in result:
             wait_ms = self.timeout_ms if interactive else min(self.timeout_ms, 8_000)
+            if not interactive and timeout_ms is not None:
+                wait_ms = int(timeout_ms)
             QTimer.singleShot(wait_ms, loop.quit)
             loop.exec()
         t.unsubscribe()
@@ -448,6 +457,10 @@ def grab_fullscreen_silent(engine: "CaptureEngine | None" = None, env=None) -> t
     env = (engine.env if engine is not None and engine.env is not None else env)
     backends = engine.backends if engine is not None else None
     tried: list[str] = []
+    if engine is not None:
+        # Reset diagnostics read by MainWindow's sandboxed permission fallback.
+        engine.last_silent_portal_errors = []
+        engine.last_silent_permission_result = None
 
     failures: list[str] = []
 
@@ -483,11 +496,18 @@ def grab_fullscreen_silent(engine: "CaptureEngine | None" = None, env=None) -> t
             log_failures()
             # Launched from the app menu / shortcut: the portal may refuse the silent
             # grab because no screenshot permission is stored for app ID "snaptray".
-            if ensure_portal_screenshot_permission():
+            if engine is not None:
+                engine.last_silent_portal_errors = list(failures)
+            granted = ensure_portal_screenshot_permission()
+            if engine is not None:
+                engine.last_silent_permission_result = bool(granted)
+            if granted:
                 print("[snaptray] granted portal screenshot permission for 'snaptray'; retrying",
                       file=sys.stderr, flush=True)
             time.sleep(0.15)
             img = attempt("portal-retry", p)
+            if img is None and engine is not None:
+                engine.last_silent_portal_errors = list(failures)
         if img is not None:
             log_failures()
             return img, "portal"

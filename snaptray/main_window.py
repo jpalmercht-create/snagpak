@@ -9,7 +9,8 @@ from PyQt6.QtWidgets import (QApplication, QComboBox, QFileDialog, QInputDialog,
 
 from . import APP_NAME, __version__
 from .canvas import copy_image_to_clipboard
-from .capture import CaptureCancelled, CaptureEngine, CaptureError, grab_fullscreen_silent, session_info
+from .capture import (CaptureCancelled, CaptureEngine, CaptureError, _looks_blank,
+                             grab_fullscreen_silent, is_flatpak, session_info)
 from .region_overlay import RegionCaptureOverlay
 from .config import Settings
 from .editor import EditorWidget
@@ -251,8 +252,73 @@ class MainWindow(QMainWindow):
             "minimized": self.isMinimized(),
             "active": self.isActiveWindow(),
         }
+        if not self._prime_flatpak_portal_permission(mode):
+            # The user cancelled/denied GNOME's one-time permission dialog: stop here.
+            self.statusBar().showMessage("Capture cancelled", 3000)
+            self._restore_after_cancel()
+            return
         self.hide()
         QTimer.singleShot(int(delay) * 1000 + 350, lambda: self._do_capture(mode, action, copy))
+
+    def _prime_flatpak_portal_permission(self, mode: str) -> bool:
+        """Flatpak only, first silent capture: ask the portal for a screenshot while
+        SnapTray's window is still visible and focused, so GNOME can show its one-time
+        "Allow SnapTray to take screenshots?" dialog (it refuses to show it for a
+        hidden window: "Only the focused app is allowed to show a system access
+        dialog", response code 2). The priming frame contains SnapTray itself and is
+        discarded. Returns False when the user cancelled/denied the dialog."""
+        if mode not in ("region", "fullscreen"):
+            return True
+        if not is_flatpak():
+            return True
+        if getattr(self.settings, "flatpak_portal_granted", False):
+            return True
+        if not self.isVisible() or self.isMinimized():
+            return True
+        backends = getattr(self.engine, "backends", None) or {}
+        portal = backends.get("portal")
+        if portal is None:
+            return True
+        try:
+            if not portal.available():
+                return True
+        except Exception:
+            return True
+        import sys
+        print("[snaptray] Flatpak: requesting screenshot permission while the window is focused",
+              file=sys.stderr, flush=True)
+        img = None
+        try:
+            try:
+                img = portal.capture("fullscreen", interactive=False, timeout_ms=30_000)
+            except TypeError:
+                img = portal.capture("fullscreen", interactive=False)
+        except CaptureCancelled:
+            return False
+        except Exception as e:
+            print(f"[snaptray] Flatpak permission request failed: {type(e).__name__}: {e}",
+                  file=sys.stderr, flush=True)
+            return True
+        if img is not None and not img.isNull() and not _looks_blank(img):
+            self._set_flatpak_portal_granted(True)
+        del img  # discard the priming frame (SnapTray's own window is in it)
+        return True
+
+    def _set_flatpak_portal_granted(self, value: bool) -> None:
+        if not is_flatpak():
+            return
+        if bool(getattr(self.settings, "flatpak_portal_granted", False)) == bool(value):
+            return
+        self.settings.flatpak_portal_granted = bool(value)
+        try:
+            self.settings.save()
+        except Exception as e:
+            import sys
+            print(f"[snaptray] could not save settings: {e}", file=sys.stderr, flush=True)
+
+    def _silent_portal_refused(self) -> bool:
+        errors = getattr(self.engine, "last_silent_portal_errors", None) or []
+        return any("portal response code 2" in str(e) for e in errors)
 
     def _restore_after_cancel(self):
         """Cancel (Esc / right-click): put the window back without changing focus."""
@@ -281,6 +347,15 @@ class MainWindow(QMainWindow):
             self.hide()
         if mode == "region":
             full, backend = grab_fullscreen_silent(self.engine)
+            if full is not None and not full.isNull() and backend == "portal":
+                self._set_flatpak_portal_granted(True)
+            elif is_flatpak() and self._silent_portal_refused():
+                # Permission revoked (e.g. in GNOME Settings): re-prompt on the next focused capture.
+                self._set_flatpak_portal_granted(False)
+            if (full is None or full.isNull()) and self._sandboxed_permission_needed():
+                full = self._retry_silent_grab_with_permission_prompt()
+                if full is not None and not full.isNull():
+                    backend = "portal"
             if full is not None and not full.isNull():
                 self._show_region_overlay(full, action, copy, backend)
                 return
@@ -293,12 +368,71 @@ class MainWindow(QMainWindow):
             self._restore_after_cancel()
             return
         except CaptureError as e:
+            if is_flatpak() and "portal response code 2" in str(e):
+                self._set_flatpak_portal_granted(False)
             QMessageBox.warning(self, "Capture failed", str(e))
+        if (img is not None and not img.isNull() and mode == "fullscreen"
+                and getattr(self.engine, "last_backend", None) == "portal"):
+            self._set_flatpak_portal_granted(True)
         self.show()
         self.raise_()
         self.activateWindow()
         if img is not None and not img.isNull():
             self.add_capture(img, source=mode, action=action, copy=copy)
+
+    def _sandboxed_permission_needed(self) -> bool:
+        """True when the silent portal grab was refused (response code 2: the portal
+        could not show its permission dialog because SnapTray's window is hidden) and
+        the permission could not be stored directly (e.g. inside a Flatpak sandbox)."""
+        eng = self.engine
+        if getattr(eng, "last_silent_permission_result", None) is not False:
+            return False
+        errors = getattr(eng, "last_silent_portal_errors", None) or []
+        if not any("portal response code 2" in str(e) for e in errors):
+            return False
+        portal = getattr(eng, "backends", {}).get("portal") if getattr(eng, "backends", None) else None
+        if portal is None:
+            return False
+        try:
+            return bool(portal.available())
+        except Exception:
+            return False
+
+    def _retry_silent_grab_with_permission_prompt(self, timeout_ms: int = 30_000) -> QImage | None:
+        """Sandbox-safe fallback: briefly show and focus the SnapTray window so GNOME's
+        native one-time "Allow SnapTray to take screenshots?" dialog may appear, retry
+        the silent portal grab once with a longer timeout, then hide the window again."""
+        import sys
+        portal = self.engine.backends.get("portal")
+        print("[snaptray] portal screenshot permission unavailable (sandboxed?); "
+              "showing the window so the permission dialog can appear", file=sys.stderr, flush=True)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, False)
+        if self.isMinimized():
+            self.showNormal()
+        else:
+            self.show()
+        self.raise_()
+        self.activateWindow()
+        app = QApplication.instance()
+        if app is not None:
+            app.processEvents()
+        img = None
+        try:
+            try:
+                img = portal.capture("fullscreen", interactive=False, timeout_ms=timeout_ms)
+            except TypeError:
+                img = portal.capture("fullscreen", interactive=False)
+        except CaptureCancelled:
+            img = None
+        except Exception as e:
+            print(f"[snaptray] sandboxed permission retry failed: {type(e).__name__}: {e}",
+                  file=sys.stderr, flush=True)
+            img = None
+        finally:
+            self.hide()
+        if _looks_blank(img):
+            img = None
+        return img
 
     def _show_region_overlay(self, full: QImage, action, copy, backend=None):
         ov = RegionCaptureOverlay(full)

@@ -1,7 +1,15 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!--
+  AppStream metadata for SnapTray.
+  The component ID and <launchable> use the Flathub app ID
+  io.github.jpalmercht_create.SnapTray (the Flatpak build installs the desktop entry
+  as io.github.jpalmercht_create.SnapTray.desktop). The .deb, install.sh and AppImage
+  keep snaptray.desktop, so those build scripts rewrite <launchable> to
+  snaptray.desktop when packaging.
+-->
 <component type="desktop-application">
-  <id>io.github.snaptray.SnapTray</id>
-  <metadata_license>MIT</metadata_license>
+  <id>io.github.jpalmercht_create.SnapTray</id>
+  <metadata_license>CC0-1.0</metadata_license>
   <project_license>MIT</project_license>
   <name>SnapTray</name>
   <summary>Capture, annotate and organize screenshots on Linux</summary>
@@ -21,26 +29,21 @@
       <li>Fill, and horizontal or vertical Cut Out with five edge styles.</li>
       <li>Effects such as color filters, greyscale, invert, sharpen, rotate and opacity, for the whole image or a single item.</li>
       <li>55 original built-in transparent stamps plus import of your own PNG or SVG images.</li>
-      <li>A library sidebar organized by date, folder and tag, mirrored to real folders in ~/Pictures/SnapTray.</li>
+      <li>A library sidebar organized by date, folder and tag, mirrored to real folders in the Pictures/SnapTray folder.</li>
     </ul>
   </description>
-  <launchable type="desktop-id">snaptray.desktop</launchable>
+  <developer id="io.github.jpalmercht_create">
+    <name>Joseph Palmer</name>
+  </developer>
+  <launchable type="desktop-id">io.github.jpalmercht_create.SnapTray.desktop</launchable>
   <screenshots>
     <screenshot type="default">
-      <caption>Editor with the Insert tool and a selected transparent stamp</caption>
-      <image>https://raw.githubusercontent.com/jpalmercht-create/snaptray/main/screenshots/editor_v3_4_insert.png</image>
+      <caption>Editor with an arrow, numbered steps, callouts and the library sidebar</caption>
+      <image>https://raw.githubusercontent.com/jpalmercht-create/snaptray/main/docs/screenshots/editor-annotations.png</image>
     </screenshot>
     <screenshot>
-      <caption>Built-in stamp library</caption>
-      <image>https://raw.githubusercontent.com/jpalmercht-create/snaptray/main/screenshots/insert_library_dialog.png</image>
-    </screenshot>
-    <screenshot>
-      <caption>Vertical Cut Out with a wave edge</caption>
-      <image>https://raw.githubusercontent.com/jpalmercht-create/snaptray/main/screenshots/cutout_vertical_view.png</image>
-    </screenshot>
-    <screenshot>
-      <caption>Capture library with the sidebar on the right</caption>
-      <image>https://raw.githubusercontent.com/jpalmercht-create/snaptray/main/screenshots/library_view.png</image>
+      <caption>Editing a selected callout with the floating edit box and Callout toolbar</caption>
+      <image>https://raw.githubusercontent.com/jpalmercht-create/snaptray/main/docs/screenshots/callout-editing.png</image>
     </screenshot>
   </screenshots>
   <categories>
@@ -52,10 +55,19 @@
     <keyword>capture</keyword>
     <keyword>annotate</keyword>
   </keywords>
+  <url type="homepage">https://github.com/jpalmercht-create/snaptray</url>
+  <url type="bugtracker">https://github.com/jpalmercht-create/snaptray/issues</url>
+  <url type="vcs-browser">https://github.com/jpalmercht-create/snaptray</url>
   <provides>
     <binary>snaptray</binary>
   </provides>
   <releases>
+    <release version="3.4.2" date="2026-12-23">
+      <description>
+        <p>Adds Flatpak and Flathub support under the app ID io.github.jpalmercht_create.SnapTray, built on the Freedesktop 25.08 runtime with pinned PyQt6 and Pillow wheels for x86_64 and aarch64.</p>
+        <p>Fixes the first screenshot capture inside the Flatpak sandbox on GNOME Wayland: SnapTray now asks for screenshot permission while its window is still focused, so GNOME can show its one-time "Allow" dialog, then hides itself and takes the clean capture. Later captures are silent and instant.</p>
+      </description>
+    </release>
     <release version="3.4.1" date="2026-12-23">
       <description>
         <p>Float Free Draw drawings can now be selected, moved and resized; Callout editor toolbar gains a Text field; Bold, Italic and Underline for Callouts and Steps; fixes for inline text editing focus and floating edit box selection lock.</p>

@@ -48,7 +48,7 @@ def make_scene_mouse(_ev_type, pos: QPointF, btn=Qt.MouseButton.LeftButton):
 
 
 def test_version_is_3_0_0():
-    assert snaptray.__version__ in ("3.0.0", "3.1.0", "3.2.0", "3.3.0", "3.4.0", "3.4.1")
+    assert snaptray.__version__ in ("3.0.0", "3.1.0", "3.2.0", "3.3.0", "3.4.0", "3.4.1", "3.4.2")
 
 
 # ============================================================ 1. Free Draw (Float & Flat + Textures)
