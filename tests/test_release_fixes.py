@@ -90,6 +90,23 @@ def test_ipc_server_receives_forwarded_command(qapp, tmp_path):
     try:
         assert ipc.send_to_running_instance(ipc.encode_message("region", 2, False), name)
         pump(qapp, 0.5)
+        if not got and sys.platform == "win32":
+            import threading
+            pipe_name = srv.server.fullServerName()
+            res = {}
+
+            def raw_client():
+                try:
+                    with open(pipe_name, "r+b", buffering=0) as pipe:
+                        pipe.write(ipc.encode_message("fullscreen", 0, False))
+                    res["raw"] = "written"
+                except OSError as exc:
+                    res["raw"] = f"error {exc}"
+            th = threading.Thread(target=raw_client, daemon=True)
+            th.start()
+            pump(qapp, 1.0)
+            th.join(1.0)
+            print("IPC DIAG raw pipe client:", res, "got:", got, srv._diag)
         if not got:
             print("IPC DIAG server error:", srv.server.errorString(), "listening:", srv.listening,
                   "clients:", len(srv._clients), "buffers:", srv._buffers, "poll active:", srv._poll.isActive(), "diag:", srv._diag,
