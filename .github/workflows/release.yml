@@ -139,6 +139,8 @@ jobs:
         env:
           SNAPTRAY_QT_API: pyqt5
           QT_QPA_PLATFORM: offscreen
+          # Qt's offscreen plugin on Windows finds no fonts unless the font dir is set.
+          QT_QPA_FONTDIR: C:\Windows\Fonts
         run: python -m pytest -q --no-header -p no:cacheprovider tests
 
       - name: Build Windows portable .zip and Inno Setup .exe

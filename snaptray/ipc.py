@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import json
 import os
+import sys
+import time
 
 from .qt import QObject, QTimer, pyqtSignal
 from .qt import QLocalServer, QLocalSocket
@@ -63,6 +65,12 @@ def send_to_running_instance(payload: bytes, name: str | None = None) -> bool:
     sock.write(payload)
     sock.flush()
     sock.waitForBytesWritten(WRITE_TIMEOUT_MS)
+    if sys.platform == "win32":
+        # Windows named pipes can discard unread data when the client closes right
+        # away, so keep the connection open briefly while the running instance reads.
+        deadline = time.monotonic() + 0.25
+        while time.monotonic() < deadline and sock.state() == QLocalSocket.LocalSocketState.ConnectedState:
+            sock.waitForReadyRead(25)
     sock.disconnectFromServer()
     if sock.state() != QLocalSocket.LocalSocketState.UnconnectedState:
         sock.waitForDisconnected(WRITE_TIMEOUT_MS)

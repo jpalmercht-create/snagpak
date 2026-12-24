@@ -90,6 +90,9 @@ def test_ipc_server_receives_forwarded_command(qapp, tmp_path):
     try:
         assert ipc.send_to_running_instance(ipc.encode_message("region", 2, False), name)
         pump(qapp, 0.5)
+        if not got:
+            print("IPC DIAG server error:", srv.server.errorString(), "listening:", srv.listening,
+                  "clients:", len(srv._clients), "buffers:", srv._buffers, "poll active:", srv._poll.isActive())
         assert got == [{"capture": "region", "delay": 2, "library": False}]
     finally:
         srv.close()
