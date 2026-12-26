@@ -151,6 +151,7 @@ class Settings:
     # New Blank Canvas: last-used size (fresh settings default to 1280 x 720)
     blank_canvas_width: int = 1280
     blank_canvas_height: int = 720
+    realesrgan_path: str = ""              # optional path to realesrgan-ncnn-vulkan for AI Enhance
 
     active_profile: int = 0
     profiles: list[CaptureProfile] = field(default_factory=default_profiles)

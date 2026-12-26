@@ -97,7 +97,7 @@ def test_sharpen_dialog_controls_and_apply(qapp, library, monkeypatch):
     before = QImage(ed.scene.base_image)
 
     labels = [a.text() for a in ed.effects_button.menu().actions()]
-    assert "Sharpen..." in labels and "Sharpen" not in labels
+    assert any("Clarity" in l for l in labels)
 
     # Cancel leaves the image untouched
     monkeypatch.setattr(ed_mod_qt_exec, "qt_exec", lambda *a, **k: QDialog.DialogCode.Rejected)

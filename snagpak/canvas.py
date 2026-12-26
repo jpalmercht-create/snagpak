@@ -1388,7 +1388,45 @@ class CanvasScene(QGraphicsScene):
         self.undo_stack.push(SnapshotCommand(self, before, after, f"Cut Out ({orientation})"))
         return True
 
+    def preview_effect(self, name: str, **kw) -> None:
+        """#15: Non-destructive live preview of an effect on the selected item or base image."""
+        self.clear_effect_preview()
+        sel = self.selected_annotations()
+        if len(sel) == 1:
+            it = sel[0]
+            self._effect_preview_state = ("item", it.uid, [dict(e) for e in it.item_effects])
+            spec = {"name": name}
+            for k, v in kw.items():
+                spec[k] = v.name(QColor.NameFormat.HexArgb) if isinstance(v, QColor) else v
+            it.prepareGeometryChange()
+            it.item_effects = list(it.item_effects) + [spec]
+            it.update()
+            return
+        fn = effects.EFFECTS.get(name)
+        if fn is None:
+            return
+        self._effect_preview_state = ("base", QImage(self.base_image))
+        out, _shift = fn(self.base_image, **kw)
+        self.pixmap_item.setPixmap(QPixmap.fromImage(out))
+
+    def clear_effect_preview(self) -> None:
+        """Restore the canvas after a live effect preview."""
+        st = getattr(self, "_effect_preview_state", None)
+        if st is None:
+            return
+        self._effect_preview_state = None
+        if st[0] == "item":
+            _, uid, old_effs = st
+            it = self.item_by_uid(uid)
+            if it is not None:
+                it.prepareGeometryChange()
+                it.item_effects = old_effs
+                it.update()
+        elif st[0] == "base":
+            self.pixmap_item.setPixmap(QPixmap.fromImage(self.base_image))
+
     def apply_effect(self, name: str, **kw):
+        self.clear_effect_preview()
         """Apply effect to the single selected item if one is selected, else whole image."""
         sel = self.selected_annotations()
         if len(sel) == 1:

@@ -553,6 +553,123 @@ def color_filter(img: QImage, preset: str = "warm", tint_color: str | None = Non
     return pil_to_qimage(Image.merge("RGBA", (nr, ng, nb, a))), QPoint(0, 0)
 
 
+def flip_horizontal(img: QImage) -> tuple[QImage, QPoint]:
+    """#4: Mirror the image horizontally (left-right), preserving alpha."""
+    pil = qimage_to_pil(img)
+    return pil_to_qimage(pil.transpose(Image.Transpose.FLIP_LEFT_RIGHT)), QPoint(0, 0)
+
+
+def flip_vertical(img: QImage) -> tuple[QImage, QPoint]:
+    """#4: Flip the image vertically (top-bottom), preserving alpha."""
+    pil = qimage_to_pil(img)
+    return pil_to_qimage(pil.transpose(Image.Transpose.FLIP_TOP_BOTTOM)), QPoint(0, 0)
+
+
+def clarity(img: QImage, amount: int = 0, radius: float = 2.0) -> tuple[QImage, QPoint]:
+    """#17/#18: Two-way Clarity effect (-100 soften/blur .. 0 unchanged .. +100 strong sharpen)."""
+    amt = max(-100, min(100, int(amount)))
+    if amt == 0:
+        return to_argb(QImage(img).copy()), QPoint(0, 0)
+    pil = qimage_to_pil(img)
+    r, g, b, a = pil.split()
+    rgb = Image.merge("RGB", (r, g, b))
+    if amt < 0:
+        # Soften / blur up to radius ~10px
+        blur_r = (abs(amt) / 100.0) * max(4.0, float(radius) * 4.5)
+        rgb = rgb.filter(ImageFilter.GaussianBlur(radius=blur_r))
+    else:
+        # Strong Unsharp Mask up to 800% at +100
+        pct = int(round((amt / 100.0) * 800.0))
+        rad = max(0.5, float(radius))
+        rgb = rgb.filter(ImageFilter.UnsharpMask(radius=rad, percent=pct, threshold=2))
+    sr, sg, sb = rgb.split()
+    return pil_to_qimage(Image.merge("RGBA", (sr, sg, sb, a))), QPoint(0, 0)
+
+
+def brightness(img: QImage, amount: int = 0) -> tuple[QImage, QPoint]:
+    """#16: Two-way Brightness (-100 darker .. 0 unchanged .. +100 brighter), preserving alpha."""
+    amt = max(-100, min(100, int(amount)))
+    if amt == 0:
+        return to_argb(QImage(img).copy()), QPoint(0, 0)
+    factor = (1.0 + amt / 105.0) if amt < 0 else (1.0 + amt / 66.0)
+    factor = max(0.05, min(2.5, factor))
+    pil = qimage_to_pil(img)
+    r, g, b, a = pil.split()
+    rgb = ImageEnhance.Brightness(Image.merge("RGB", (r, g, b))).enhance(factor)
+    nr, ng, nb = rgb.split()
+    return pil_to_qimage(Image.merge("RGBA", (nr, ng, nb, a))), QPoint(0, 0)
+
+
+def contrast(img: QImage, amount: int = 0) -> tuple[QImage, QPoint]:
+    """#20: Two-way Contrast (-100 flatter .. 0 unchanged .. +100 punchier), preserving alpha."""
+    amt = max(-100, min(100, int(amount)))
+    if amt == 0:
+        return to_argb(QImage(img).copy()), QPoint(0, 0)
+    factor = (1.0 + amt / 105.0) if amt < 0 else (1.0 + amt / 50.0)
+    factor = max(0.05, min(3.0, factor))
+    pil = qimage_to_pil(img)
+    r, g, b, a = pil.split()
+    rgb = ImageEnhance.Contrast(Image.merge("RGB", (r, g, b))).enhance(factor)
+    nr, ng, nb = rgb.split()
+    return pil_to_qimage(Image.merge("RGBA", (nr, ng, nb, a))), QPoint(0, 0)
+
+
+def find_realesrgan(configured: str = "") -> str | None:
+    """Return path to realesrgan-ncnn-vulkan binary if configured or on PATH."""
+    import os
+    import shutil
+    if configured:
+        p = os.path.expanduser(configured)
+        if os.path.isfile(p) and os.access(p, os.X_OK):
+            return p
+    return shutil.which("realesrgan-ncnn-vulkan")
+
+
+def enhance_upscale(img: QImage, scale: int = 2, strength: int = 60,
+                    mode: str = "auto", realesrgan_bin: str = "") -> tuple[QImage, QPoint]:
+    """#19: Upscale (2x or 4x) with Real-ESRGAN AI when available or Lanczos + detail sharpening."""
+    sc = 4 if int(scale) >= 4 else 2
+    st = max(0, min(100, int(strength)))
+    pil = qimage_to_pil(img)
+    target_size = (max(1, pil.width * sc), max(1, pil.height * sc))
+    lanczos = pil.resize(target_size, Image.Resampling.LANCZOS)
+
+    ai_img = None
+    exe = find_realesrgan(realesrgan_bin) if mode in ("auto", "ai") else None
+    if exe is not None:
+        import subprocess
+        import tempfile
+        from pathlib import Path
+        try:
+            with tempfile.TemporaryDirectory(prefix="squibild-esrgan-") as td:
+                in_p = Path(td) / "in.png"
+                out_p = Path(td) / "out.png"
+                pil.save(in_p, "PNG")
+                res = subprocess.run(
+                    [exe, "-i", str(in_p), "-o", str(out_p), "-s", str(sc)],
+                    capture_output=True, timeout=120, check=False,
+                )
+                if res.returncode == 0 and out_p.exists():
+                    ai_img = Image.open(out_p).convert("RGBA")
+                    if ai_img.size != target_size:
+                        ai_img = ai_img.resize(target_size, Image.Resampling.LANCZOS)
+        except Exception:
+            ai_img = None
+
+    if ai_img is not None:
+        blended = Image.blend(lanczos, ai_img, st / 100.0)
+        return pil_to_qimage(blended), QPoint(0, 0)
+
+    # Fast built-in Lanczos + adaptive detail sharpening (alpha preserved)
+    r, g, b, a = lanczos.split()
+    rgb = Image.merge("RGB", (r, g, b))
+    if st > 0:
+        pct = int(round(st * 3.0))
+        rgb = rgb.filter(ImageFilter.UnsharpMask(radius=1.4, percent=pct, threshold=2))
+    nr, ng, nb = rgb.split()
+    return pil_to_qimage(Image.merge("RGBA", (nr, ng, nb, a))), QPoint(0, 0)
+
+
 EFFECTS = {
     "drop_shadow": drop_shadow,
     "border": border,
@@ -560,6 +677,12 @@ EFFECTS = {
     "greyscale": greyscale,
     "invert_colors": invert_colors,
     "sharpen": sharpen,
+    "clarity": clarity,
+    "brightness": brightness,
+    "contrast": contrast,
+    "enhance": enhance_upscale,
+    "flip_horizontal": flip_horizontal,
+    "flip_vertical": flip_vertical,
     "rotate": rotate_image,
     "opacity": set_opacity,
     "color_filter": color_filter,

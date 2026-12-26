@@ -80,6 +80,171 @@ def load_image_with_alpha(path: str) -> QImage | None:
     return effects.to_argb(img)
 
 
+class LiveSliderEffectDialog(QDialog):
+    """#15-#20: Reusable live-preview slider dialog with Apply and Cancel."""
+
+    def __init__(self, title: str, sliders: list[dict], on_preview=None, parent=None, note: str = ""):
+        super().__init__(parent)
+        self.setWindowTitle(title)
+        self._on_preview = on_preview
+        self._sliders: dict[str, QSlider] = {}
+        self._labels: dict[str, QLabel] = {}
+        self._specs = {s["key"]: s for s in sliders}
+
+        lay = QVBoxLayout(self)
+        grid = QGridLayout()
+        for row, spec in enumerate(sliders):
+            key = spec["key"]
+            sl = QSlider(Qt.Orientation.Horizontal)
+            sl.setRange(spec["min"], spec["max"])
+            sl.setSingleStep(spec.get("step", 1))
+            sl.setPageStep(spec.get("page", 10))
+            sl.setValue(spec["default"])
+            sl.setMinimumWidth(240)
+            lbl = QLabel()
+            lbl.setMinimumWidth(60)
+            lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            self._sliders[key] = sl
+            self._labels[key] = lbl
+            grid.addWidget(QLabel(spec["label"]), row, 0)
+            grid.addWidget(sl, row, 1)
+            grid.addWidget(lbl, row, 2)
+            sl.valueChanged.connect(lambda _v, k=key: self._updated())
+        lay.addLayout(grid)
+        if note:
+            nl = QLabel(note)
+            nl.setWordWrap(True)
+            nl.setStyleSheet("color: #5f6368; font-size: 11px;")
+            lay.addWidget(nl)
+        btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
+        self.apply_btn = btns.addButton("Apply", QDialogButtonBox.ButtonRole.AcceptRole)
+        self.apply_btn.setDefault(True)
+        btns.accepted.connect(self.accept)
+        btns.rejected.connect(self.reject)
+        lay.addWidget(btns)
+        self._updated()
+
+    def values(self) -> dict[str, float | int]:
+        out = {}
+        for key, sl in self._sliders.items():
+            div = self._specs[key].get("div", 1)
+            out[key] = (sl.value() / div) if div != 1 else sl.value()
+        return out
+
+    def _updated(self):
+        vals = self.values()
+        for key, lbl in self._labels.items():
+            fmt = self._specs[key].get("fmt")
+            v = vals[key]
+            lbl.setText(fmt(v) if callable(fmt) else str(v))
+        if callable(self._on_preview):
+            self._on_preview(vals)
+
+
+class EnhanceDialog(QDialog):
+    """#19: Enhance (Upscale) dialog with 2x/4x scale, strength slider, live before/after preview,
+    built-in Lanczos + detail sharpening, and optional local Real-ESRGAN AI mode."""
+
+    def __init__(self, source_img: QImage, realesrgan_path: str = "", parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Enhance / Upscale")
+        self._src = effects.to_argb(source_img)
+        self._realesrgan_path = realesrgan_path
+        self._ai_bin = effects.find_realesrgan(realesrgan_path)
+
+        lay = QVBoxLayout(self)
+        top = QHBoxLayout()
+        top.addWidget(QLabel("Scale:"))
+        self.scale_combo = QComboBox()
+        self.scale_combo.addItem("2×", 2)
+        self.scale_combo.addItem("4×", 4)
+        top.addWidget(self.scale_combo)
+        top.addSpacing(12)
+        top.addWidget(QLabel("Method:"))
+        self.mode_combo = QComboBox()
+        if self._ai_bin:
+            self.mode_combo.addItem("AI Super-Resolution (Real-ESRGAN)", "ai")
+        self.mode_combo.addItem("Fast Resampling (Lanczos + Detail)", "lanczos")
+        top.addWidget(self.mode_combo)
+        top.addStretch(1)
+        lay.addLayout(top)
+
+        sr = QHBoxLayout()
+        sr.addWidget(QLabel("Strength:"))
+        self.strength_slider = QSlider(Qt.Orientation.Horizontal)
+        self.strength_slider.setRange(0, 100)
+        self.strength_slider.setValue(60)
+        self.strength_slider.setMinimumWidth(220)
+        self.strength_label = QLabel("60%")
+        self.strength_label.setMinimumWidth(42)
+        sr.addWidget(self.strength_slider, 1)
+        sr.addWidget(self.strength_label)
+        lay.addLayout(sr)
+
+        # Live Before / After preview
+        prev_row = QHBoxLayout()
+        self.before_lbl = QLabel()
+        self.after_lbl = QLabel()
+        for lbl, title in ((self.before_lbl, "Before"), (self.after_lbl, "After (Preview)")):
+            box_w = QVBoxLayout()
+            t = QLabel(f"<b>{title}</b>")
+            t.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            lbl.setFixedSize(200, 150)
+            lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            lbl.setStyleSheet("border: 1px solid #9aa0a6; background: #2b2d30;")
+            box_w.addWidget(t)
+            box_w.addWidget(lbl)
+            prev_row.addLayout(box_w)
+        lay.addLayout(prev_row)
+
+        if self._ai_bin:
+            ai_note = f"AI mode ready: using {self._ai_bin}"
+        else:
+            ai_note = ("Built-in Lanczos + detail sharpening is active. To enable offline AI super-resolution, "
+                       "install 'realesrgan-ncnn-vulkan' on your PATH or set its path in Settings.")
+        self.info_label = QLabel(ai_note)
+        self.info_label.setWordWrap(True)
+        self.info_label.setStyleSheet("color: #5f6368; font-size: 11px;")
+        lay.addWidget(self.info_label)
+
+        btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
+        self.apply_btn = btns.addButton("Apply", QDialogButtonBox.ButtonRole.AcceptRole)
+        self.apply_btn.setDefault(True)
+        btns.accepted.connect(self.accept)
+        btns.rejected.connect(self.reject)
+        lay.addWidget(btns)
+
+        self.strength_slider.valueChanged.connect(self._update_preview)
+        self.scale_combo.currentIndexChanged.connect(self._update_preview)
+        self.mode_combo.currentIndexChanged.connect(self._update_preview)
+        self._update_preview()
+
+    def scale_factor(self) -> int:
+        return int(self.scale_combo.currentData() or 2)
+
+    def strength(self) -> int:
+        return int(self.strength_slider.value())
+
+    def mode(self) -> str:
+        return str(self.mode_combo.currentData() or "lanczos")
+
+    def _update_preview(self):
+        st = self.strength()
+        self.strength_label.setText(f"{st}%")
+        # Preview on a small center crop (max 100x75) so dragging stays instant
+        w, h = self._src.width(), self._src.height()
+        cw, ch = min(w, 100), min(h, 75)
+        crop = self._src.copy((w - cw) // 2, (h - ch) // 2, cw, ch)
+        before_pm = QPixmap.fromImage(crop).scaled(
+            200, 150, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.FastTransformation)
+        self.before_lbl.setPixmap(before_pm)
+        # Always preview fast Lanczos live while dragging; AI runs on Apply if chosen
+        out, _ = effects.enhance_upscale(crop, scale=self.scale_factor(), strength=st, mode="lanczos")
+        after_pm = QPixmap.fromImage(out).scaled(
+            200, 150, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+        self.after_lbl.setPixmap(after_pm)
+
+
 class SharpenDialog(QDialog):
     """Effects > Sharpen...: Unsharp Mask strength and radius sliders with live value labels."""
 
@@ -688,26 +853,47 @@ class EditorWidget(QWidget):
         eff.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
         eff.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         m = QMenu(eff)
-        m.addAction("Drop Shadow", lambda: self.apply_effect("drop_shadow"))
-        m.addAction("Border", lambda: self.apply_effect("border"))
-        m.addAction("Torn Edge", lambda: self.apply_effect("torn_edge"))
+
+        def _add_eff(menu: QMenu, label: str, name: str, **kw):
+            act = menu.addAction(label, lambda n=name, k=kw: self.apply_effect(n, **k))
+            act.setData(("preview", name, kw))
+            return act
+
+        def _wire_hover(menu: QMenu):
+            menu.hovered.connect(self._on_effect_menu_hovered)
+            menu.aboutToHide.connect(self._on_effect_menu_hidden)
+
+        _add_eff(m, "Drop Shadow", "drop_shadow")
+        _add_eff(m, "Border", "border")
+        _add_eff(m, "Torn Edge", "torn_edge")
         m.addSeparator()
         cf = m.addMenu("Color Filters")
-        cf.addAction("Warm / Sepia", lambda: self.apply_effect("color_filter", preset="warm"))
-        cf.addAction("Cool", lambda: self.apply_effect("color_filter", preset="cool"))
-        cf.addAction("Vivid", lambda: self.apply_effect("color_filter", preset="vivid"))
-        cf.addAction("Vintage", lambda: self.apply_effect("color_filter", preset="vintage"))
+        _add_eff(cf, "Warm / Sepia", "color_filter", preset="warm")
+        _add_eff(cf, "Cool", "color_filter", preset="cool")
+        _add_eff(cf, "Vivid", "color_filter", preset="vivid")
+        _add_eff(cf, "Vintage", "color_filter", preset="vintage")
         cf.addAction("Color Tint...", self._tint_effect)
-        cf.addAction("Brightness / Contrast...", self._bc_effect)
-        m.addAction("Greyscale", lambda: self.apply_effect("greyscale"))
-        m.addAction("Invert Colors", lambda: self.apply_effect("invert_colors"))
-        m.addAction("Sharpen...", self._sharpen_effect)
-        rot = m.addMenu("Rotate")
-        rot.addAction("90\u00b0 Clockwise", lambda: self.apply_effect("rotate", angle=90))
-        rot.addAction("90\u00b0 Counter-Clockwise", lambda: self.apply_effect("rotate", angle=-90))
-        rot.addAction("180\u00b0", lambda: self.apply_effect("rotate", angle=180))
-        rot.addAction("Custom Angle...", self._rotate_custom)
+        _wire_hover(cf)
+        _add_eff(m, "Greyscale", "greyscale")
+        _add_eff(m, "Invert Colors", "invert_colors")
+        m.addSeparator()
+        m.addAction("Brightness...", self._brightness_effect)
+        m.addAction("Contrast...", self._contrast_effect)
+        m.addAction("Clarity (Soften / Sharpen)...", self._clarity_effect)
         m.addAction("Opacity...", self._opacity_effect)
+        m.addAction("Enhance (Upscale)...", self._enhance_effect)
+        m.addSeparator()
+        flip = m.addMenu("Flip")
+        _add_eff(flip, "Flip Horizontal", "flip_horizontal")
+        _add_eff(flip, "Flip Vertical", "flip_vertical")
+        _wire_hover(flip)
+        rot = m.addMenu("Rotate")
+        _add_eff(rot, "90\u00b0 Clockwise", "rotate", angle=90)
+        _add_eff(rot, "90\u00b0 Counter-Clockwise", "rotate", angle=-90)
+        _add_eff(rot, "180\u00b0", "rotate", angle=180)
+        rot.addAction("Custom Angle...", self._rotate_custom)
+        _wire_hover(rot)
+        _wire_hover(m)
         eff.setMenu(m)
         self.effects_button = eff
         self.ribbon.addWidget(eff)
@@ -2407,18 +2593,77 @@ class EditorWidget(QWidget):
         if c.isValid():
             self.apply_effect("color_filter", preset="tint", tint_color=c.name())
 
-    def _bc_effect(self):
-        b, ok = QInputDialog.getDouble(self, "Brightness", "Brightness factor (0.2 - 2.5):", 1.15, 0.2, 2.5, 2)
-        if not ok:
+    def _on_effect_menu_hovered(self, act: QAction):
+        if not self.scene:
             return
-        c, ok = QInputDialog.getDouble(self, "Contrast", "Contrast factor (0.2 - 2.5):", 1.15, 0.2, 2.5, 2)
-        if ok:
-            self.apply_effect("color_filter", preset="brightness_contrast", brightness=b, contrast=c)
+        data = act.data() if act is not None else None
+        if isinstance(data, tuple) and len(data) == 3 and data[0] == "preview":
+            self.scene.preview_effect(data[1], **data[2])
+        else:
+            self.scene.clear_effect_preview()
+
+    def _on_effect_menu_hidden(self):
+        if self.scene:
+            self.scene.clear_effect_preview()
+
+    def _run_live_slider(self, title: str, sliders: list[dict], effect_name: str,
+                         map_values, note: str = ""):
+        if not self.scene:
+            return
+        sc = self.scene
+        d = LiveSliderEffectDialog(
+            title, sliders,
+            on_preview=lambda vals: sc.preview_effect(effect_name, **map_values(vals)),
+            parent=self, note=note,
+        )
+        res = qt_exec(d)
+        sc.clear_effect_preview()
+        if res == QDialog.DialogCode.Accepted:
+            self.apply_effect(effect_name, **map_values(d.values()))
+
+    def _brightness_effect(self):
+        self._run_live_slider(
+            "Brightness",
+            [{"key": "amount", "label": "Brightness:", "min": -100, "max": 100, "default": 0,
+              "step": 2, "page": 10, "fmt": lambda v: f"{int(v):+d}%"}],
+            "brightness",
+            lambda v: {"amount": int(v["amount"])},
+        )
+
+    def _contrast_effect(self):
+        self._run_live_slider(
+            "Contrast",
+            [{"key": "amount", "label": "Contrast:", "min": -100, "max": 100, "default": 0,
+              "step": 2, "page": 10, "fmt": lambda v: f"{int(v):+d}%"}],
+            "contrast",
+            lambda v: {"amount": int(v["amount"])},
+        )
+
+    def _clarity_effect(self):
+        self._run_live_slider(
+            "Clarity (Soften \u2194 Sharpen)",
+            [
+                {"key": "amount", "label": "Clarity:", "min": -100, "max": 100, "default": 0,
+                 "step": 2, "page": 10, "fmt": lambda v: f"{int(v):+d}"},
+                {"key": "radius", "label": "Radius:", "min": 5, "max": 50, "default": 20,
+                 "step": 1, "page": 5, "div": 10.0, "fmt": lambda v: f"{v:.1f} px"},
+            ],
+            "clarity",
+            lambda v: {"amount": int(v["amount"]), "radius": float(v["radius"])},
+            note="Slide left to soften/blur, 0 for no change, right for strong sharpening.",
+        )
+
+    def _bc_effect(self):
+        self._brightness_effect()
 
     def _rotate_custom(self):
-        ang, ok = QInputDialog.getDouble(self, "Rotate", "Angle in degrees (clockwise):", 45.0, -360.0, 360.0, 1)
-        if ok:
-            self.apply_effect("rotate", angle=ang)
+        self._run_live_slider(
+            "Rotate",
+            [{"key": "angle", "label": "Angle:", "min": -180, "max": 180, "default": 0,
+              "step": 1, "page": 15, "fmt": lambda v: f"{int(v)}\u00b0"}],
+            "rotate",
+            lambda v: {"angle": float(v["angle"])},
+        )
 
     def _sharpen_effect(self):
         if not self.scene:
@@ -2428,9 +2673,24 @@ class EditorWidget(QWidget):
             self.apply_effect("sharpen", percent=d.strength(), radius=d.radius())
 
     def _opacity_effect(self):
-        pct, ok = QInputDialog.getInt(self, "Opacity", "Opacity (0 - 100%):", 60, 0, 100)
-        if ok:
-            self.apply_effect("opacity", opacity=pct / 100.0)
+        self._run_live_slider(
+            "Opacity",
+            [{"key": "pct", "label": "Opacity:", "min": 0, "max": 100, "default": 100,
+              "step": 1, "page": 10, "fmt": lambda v: f"{int(v)}%"}],
+            "opacity",
+            lambda v: {"opacity": v["pct"] / 100.0},
+        )
+
+    def _enhance_effect(self):
+        if not self.scene:
+            return
+        sel = self.scene.selected_annotations()
+        src = sel[0]._render_to_image()[0] if len(sel) == 1 else self.scene.base_image
+        esrgan = getattr(self.settings, "realesrgan_path", "")
+        d = EnhanceDialog(src, realesrgan_path=esrgan, parent=self)
+        if qt_exec(d) == QDialog.DialogCode.Accepted:
+            self.apply_effect("enhance", scale=d.scale_factor(), strength=d.strength(),
+                              mode=d.mode(), realesrgan_bin=esrgan)
 
     def canvas_size_dialog(self):
         if not self.scene:
