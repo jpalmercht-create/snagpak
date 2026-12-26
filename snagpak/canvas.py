@@ -521,6 +521,7 @@ class CanvasScene(QGraphicsScene):
     text_edit_requested = pyqtSignal(str)
     item_created = pyqtSignal(str)
     item_activated = pyqtSignal(str)     # v3.3: floating item clicked / newly drawn -> pin edit box
+    item_drag_state = pyqtSignal(bool)   # #28: True while dragging/resizing a floating object, False on drop
     deselect_requested = pyqtSignal()    # v3.3: first click on empty canvas while something is selected
     item_hovered = pyqtSignal(object)         # AnnotationItem | None
     status_message = pyqtSignal(str)
@@ -602,6 +603,9 @@ class CanvasScene(QGraphicsScene):
         self.addItem(self.preview_label)
         self._hovered_edge: str | None = None
         self._dragging_canvas_handle: CanvasHandle | None = None
+        self._lifted_drag_item: ImageItem | None = None
+        self._lifted_drag_offset: QPointF = QPointF()
+        self._dragging_item: bool = False
         self._edge_highlight = QGraphicsPathItem()
         ep = QPen(QColor("#1a73e8"), 3.0)
         ep.setCosmetic(True)
@@ -844,6 +848,36 @@ class CanvasScene(QGraphicsScene):
         self.undo_stack.push(SnapshotCommand(self, before, after, "Clear Selection"))
         self.status_message.emit(f"Cleared selection ({r.width()} x {r.height()})")
         return True
+
+    def lift_marquee_to_floating(self) -> ImageItem | None:
+        """#27: Lift the pixels inside the active marquee as a floating ImageItem and clear the vacated area."""
+        if self.marquee is None:
+            return None
+        r = self.marquee.scene_rect().toAlignedRect().intersected(self.doc_rect().toRect())
+        if r.isEmpty():
+            self.clear_marquee()
+            return None
+        before = self.snapshot()
+        piece = effects.to_argb(self.base_image.copy(r))
+        cleared = effects.to_argb(self.base_image)
+        p = QPainter(cleared)
+        p.setCompositionMode(QPainter.CompositionMode.CompositionMode_Clear)
+        p.fillRect(r, Qt.GlobalColor.transparent)
+        p.end()
+        it = ImageItem(piece)
+        it.pasted = True
+        it.setPos(float(r.left()), float(r.top()))
+        it.setZValue(self.next_z())
+        d = it.to_dict()
+        after = {"image": cleared, "items": before["items"] + [d], "step": before["step"]}
+        self.clear_marquee()
+        self.undo_stack.push(SnapshotCommand(self, before, after, "Lift Selection"))
+        self.clearSelection()
+        lifted = self.item_by_uid(d["uid"])
+        if lifted is not None:
+            lifted.setSelected(True)
+        self.status_message.emit(f"Lifted selection ({r.width()} x {r.height()})")
+        return lifted
 
     def copy_marquee_to_clipboard(self) -> bool:
         if self.marquee is None:
@@ -1474,6 +1508,17 @@ class CanvasScene(QGraphicsScene):
                 return
         if self.tool == "select":
             if self.marquee is not None and self.marquee.contains_scene(pos):
+                local = self.marquee.mapFromScene(pos)
+                if self.marquee.handle_at(local) is not None:
+                    return super().mousePressEvent(e)
+                lifted = self.lift_marquee_to_floating()
+                if lifted is not None:
+                    self._lifted_drag_item = lifted
+                    self._lifted_drag_offset = pos - lifted.pos()
+                    self._press_index = self.undo_stack.index()
+                    self._press_state = {lifted.uid: lifted.to_dict()}
+                    e.accept()
+                    return
                 return super().mousePressEvent(e)
             if self.marquee is not None:
                 self.clear_marquee()
@@ -1642,6 +1687,16 @@ class CanvasScene(QGraphicsScene):
             self._dragging_canvas_handle.drag_to(e.scenePos())
             e.accept()
             return
+        if self._lifted_drag_item is not None:
+            if not self._dragging_item:
+                self._dragging_item = True
+                self.item_drag_state.emit(True)
+            self._lifted_drag_item.setPos(e.scenePos() - self._lifted_drag_offset)
+            e.accept()
+            return
+        if self._press_state and (e.buttons() & Qt.MouseButton.LeftButton) and not self._dragging_item:
+            self._dragging_item = True
+            self.item_drag_state.emit(True)
         if self.tool == "draw" and self._raster_before is not None:
             self._flat_points.append(e.scenePos())
             self._preview_flat_draw()
@@ -1700,6 +1755,21 @@ class CanvasScene(QGraphicsScene):
             self._dragging_canvas_handle = None
             h.finish()
             self.set_hovered_canvas_edge(None)
+            e.accept()
+            return
+        if self._lifted_drag_item is not None:
+            lifted = self._lifted_drag_item
+            self._lifted_drag_item = None
+            if self._press_state and self.undo_stack.index() == self._press_index:
+                before = self._press_state.get(lifted.uid)
+                after = lifted.to_dict()
+                if before is not None and after != before:
+                    self.undo_stack.push(ItemsStateCommand(self, [(before, after)], "Move Lifted Selection", already_applied=True))
+                    self.document_changed.emit()
+            self._press_state = {}
+            if self._dragging_item:
+                self._dragging_item = False
+                self.item_drag_state.emit(False)
             e.accept()
             return
         if self.tool == "draw" and self._raster_before is not None:
@@ -1767,6 +1837,9 @@ class CanvasScene(QGraphicsScene):
                 self.document_changed.emit()
         self._press_state = {}
         self._select_like_press = False
+        if self._dragging_item:
+            self._dragging_item = False
+            self.item_drag_state.emit(False)
 
     def mouseDoubleClickEvent(self, e):
         if self.tool not in ("erase", "cutout", "crop"):
@@ -1882,6 +1955,7 @@ class CanvasView(QGraphicsView):
         self.hover_popup.item_modified.connect(self._on_hover_item_modified)
         self._inline_editor: QLineEdit | None = None
         self._inline_uid: str | None = None
+        self._popup_hidden_for_drag: bool = False
         if scene is not None:
             self.setScene(scene)
 
@@ -1952,6 +2026,7 @@ class CanvasView(QGraphicsView):
                 old.tool_changed.disconnect(self._on_tool)
                 old.item_hovered.disconnect(self._on_item_hovered)
                 old.item_activated.disconnect(self._on_item_activated)
+                old.item_drag_state.disconnect(self._on_item_drag_state)
                 old.deselect_requested.disconnect(self._on_deselect_requested)
                 old.selectionChanged.disconnect(self._on_selection_changed)
             except (RuntimeError, TypeError):
@@ -1963,6 +2038,7 @@ class CanvasView(QGraphicsView):
             scene.tool_changed.connect(self._on_tool)
             scene.item_hovered.connect(self._on_item_hovered)
             scene.item_activated.connect(self._on_item_activated)
+            scene.item_drag_state.connect(self._on_item_drag_state)
             scene.deselect_requested.connect(self._on_deselect_requested)
             scene.selectionChanged.connect(self._on_selection_changed)
             self._on_tool(scene.tool)
@@ -1980,8 +2056,23 @@ class CanvasView(QGraphicsView):
         self.hover_popup.hide_now()
         self.viewport().setCursor(Qt.CursorShape.ArrowCursor if tool == "select" else Qt.CursorShape.CrossCursor)
 
+    def _on_item_drag_state(self, dragging: bool):
+        if dragging:
+            self._popup_hidden_for_drag = self.hover_popup.isVisible() or bool(
+                self.scene() and self.scene().selected_annotations())
+            self.hover_popup.hide()
+            return
+        if self._popup_hidden_for_drag:
+            self._popup_hidden_for_drag = False
+            sc = self.scene()
+            sel = sc.selected_annotations() if sc is not None else []
+            if sel:
+                self.hover_popup.pin_for_item(sel[0])
+
     def _on_item_hovered(self, item):
         sc = self.scene()
+        if sc is not None and getattr(sc, "_dragging_item", False):
+            return
         sel = []
         if sc is not None:
             try:

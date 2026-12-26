@@ -152,3 +152,50 @@ def test_24_resize_canvas_clears_stale_marquee(qapp):
     sc.pad_canvas(left=50, top=50, right=50, bottom=50)
     assert sc.marquee is None
     assert sc.base_image.width() == 300 and sc.base_image.height() == 250
+
+
+def test_27_drag_marquee_lifts_pixels_clears_vacated_and_nudges(qapp):
+    sc = CanvasScene(_red_image(200, 150))
+    view = CanvasView(sc)
+    view.resize(400, 300)
+    sc.set_marquee(QRectF(20, 20, 50, 40))
+    lifted = sc.lift_marquee_to_floating()
+    assert lifted is not None
+    assert sc.marquee is None
+    assert lifted.isSelected()
+    # Vacated area on base_image is cleared to transparent
+    assert sc.base_image.pixelColor(40, 40).alpha() == 0
+    # Outside remains red
+    assert sc.base_image.pixelColor(150, 100) == QColor("#E53935")
+    # Lifted piece has the red pixels
+    assert lifted.source_image.pixelColor(10, 10) == QColor("#E53935")
+    # Arrow-key nudging works on the lifted piece
+    orig_pos = QPointF(lifted.pos())
+    ev = QKeyEvent(QKeyEvent.Type.KeyPress, Qt.Key.Key_Right, Qt.KeyboardModifier.NoModifier)
+    view.keyPressEvent(ev)
+    assert lifted.pos() == orig_pos + QPointF(1, 0)
+
+
+def test_28_hover_popup_hides_during_drag_and_reappears_on_drop(qapp):
+    sc = CanvasScene(_red_image(300, 200))
+    view = CanvasView(sc)
+    view.resize(500, 400)
+    view.show()
+    qapp.processEvents()
+    uid = sc.add_annotation("rect", 50, 50, rect=[0, 0, 80, 60])
+    it = sc.item_by_uid(uid)
+    it.setSelected(True)
+    sc.item_activated.emit(uid)
+    qapp.processEvents()
+    assert view.hover_popup.isVisible()
+
+    # Start dragging -> popup hides
+    sc.item_drag_state.emit(True)
+    qapp.processEvents()
+    assert not view.hover_popup.isVisible()
+
+    # Drop while still selected -> popup reappears
+    sc.item_drag_state.emit(False)
+    qapp.processEvents()
+    assert view.hover_popup.isVisible()
+    view.close()
