@@ -126,7 +126,7 @@ class SettingsDialog(QDialog):
             ("select", "Select"), ("draw", "Draw"), ("arrow", "Arrow"), ("line", "Line"),
             ("rect", "Shape / Rect"), ("ellipse", "Ellipse"), ("callout", "Callout"), ("text", "Text"),
             ("highlight", "Highlight"), ("blur", "Blur"), ("step", "Step"), ("insert", "Insert"),
-            ("erase", "Erase"), ("fill", "Fill"), ("cutout", "Cut Out"), ("crop", "Crop"),
+            ("erase", "Erase"), ("fill", "Fill"), ("cutout", "Cut Out"),
             ("effects", "Effects"),
         ]
         for idx, (tkey, tlabel) in enumerate(tool_names):

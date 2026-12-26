@@ -68,8 +68,9 @@ def test_11_tool_hotkeys_defaults_labels_and_settings(qapp, tmp_path, monkeypatc
 
     assert ed.handle_single_key_hotkey("D")
     assert ed.scene.tool == "draw"
-    assert ed.handle_single_key_hotkey("K")
-    assert ed.scene.tool == "crop"
+    assert not ed.handle_single_key_hotkey("K")
+    assert ed.handle_single_key_hotkey("T")
+    assert ed.scene.tool == "text"
     assert ed.handle_single_key_hotkey("S")
     assert ed.scene.tool == "select"
 

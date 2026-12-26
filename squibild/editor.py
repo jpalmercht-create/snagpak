@@ -36,7 +36,6 @@ TOOL_SPECS = [
     ("step", "Step", "N"),
     ("fill", "Fill", "F"),
     ("cutout", "Cut Out", "X"),
-    ("crop", "Crop", "K"),
     ("insert", "Insert", "I"),
 ]
 
@@ -146,7 +145,7 @@ class EnhanceDialog(QDialog):
     """#19: Enhance (Upscale) dialog with 2x/4x scale, strength slider, live before/after preview,
     built-in Lanczos + detail sharpening, and optional local Real-ESRGAN AI mode."""
 
-    def __init__(self, source_img: QImage, realesrgan_path: str = "", parent=None):
+    def __init__(self, source_img: QImage, realesrgan_path: str = "", parent=None, default_keep_original: bool = False):
         super().__init__(parent)
         self.setWindowTitle("Enhance / Upscale")
         self._src = effects.to_argb(source_img)
@@ -203,7 +202,7 @@ class EnhanceDialog(QDialog):
         lay.addLayout(sr)
 
         self.keep_size_check = QCheckBox("Keep original size (upscale then downscale for cleaner detail)")
-        self.keep_size_check.setChecked(False)
+        self.keep_size_check.setChecked(bool(default_keep_original))
         lay.addWidget(self.keep_size_check)
 
         # Live Before / After preview
@@ -922,7 +921,6 @@ class EditorWidget(QWidget):
         self._build_ribbon()
         self._build_props()
         self._build_context_pages()
-        self.view.zoom_changed.connect(lambda z: self.zoom_label.setText(f"{z * 100:.0f}%"))
         self.tray.capture_activated.connect(self.open_capture)
         self._font_preview_backup: dict[str, str] = {}
         self.apply_tool_hotkeys()
@@ -1211,14 +1209,7 @@ class EditorWidget(QWidget):
         self.act_undo.setShortcut(QKeySequence.StandardKey.Undo)
         self.act_redo = p.addAction(icon("redo"), "Redo (Ctrl+Shift+Z)", self.redo)
         self.act_redo.setShortcut(QKeySequence.StandardKey.Redo)
-        p.addSeparator()
-        p.addAction(icon("zoom_out"), "Zoom out", lambda: self.view.zoom_by(1 / 1.25))
-        self.zoom_label = QLabel("100%")
-        self.zoom_label.setMinimumWidth(52)
-        self.zoom_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        p.addWidget(self.zoom_label)
-        p.addAction(icon("zoom_in"), "Zoom in", lambda: self.view.zoom_by(1.25))
-        p.addAction(icon("fit"), "Fit to window", self.view.fit)
+
         p.addSeparator()
         self.act_copy = p.addAction(icon("copy"), "Copy to clipboard (Ctrl+Shift+C)", self.copy_to_clipboard)
         self.act_copy.setShortcut(QKeySequence("Ctrl+Shift+C"))
@@ -1541,10 +1532,12 @@ class EditorWidget(QWidget):
 
         # ---- Text
         w, l = self._page("Text")
+        l.addWidget(QLabel("Font:"))
         self.font_combo = QFontComboBox(); self.font_combo.setMaximumWidth(150); self.font_combo.setCurrentText(s.font_family)
         self._install_font_hover_preview(self.font_combo, ("text",))
         self.font_combo.currentTextChanged.connect(lambda v: self._set_opt({"font_family": v}, ("text",), {"font_family": v}))
         l.addWidget(self.font_combo)
+        l.addWidget(QLabel("Size:"))
         self.font_spin = FontSizeCombo()
         self.font_spin.set_auto()
         self.font_size_combo = self.font_spin
@@ -1797,17 +1790,6 @@ class EditorWidget(QWidget):
         self.cutout_with_gap_btn.toggled.connect(lambda c: c and self._set_cutout_opts(gap=True))
         l.addWidget(QLabel("<i>Click 1st cut line, move, click 2nd cut line to remove & stitch</i>"))
         self._add_page("cutout", w, l)
-
-        # ---- Crop
-        w, l = self._page("Crop:")
-        b_apply = QPushButton("Apply Crop")
-        b_apply.clicked.connect(lambda: self.scene and self.scene.apply_crop())
-        b_cancel = QPushButton("Cancel")
-        b_cancel.clicked.connect(lambda: self.scene and self.scene.cancel_crop())
-        l.addWidget(b_apply)
-        l.addWidget(b_cancel)
-        l.addWidget(QLabel("<i>Drag the crop handles or draw a new box, then press Enter or Apply Crop (Esc cancels)</i>"))
-        self._add_page("crop", w, l)
 
         self._build_canvas_page()
         self.context_stack.setCurrentWidget(self._ctx_pages["select"])
@@ -3115,14 +3097,96 @@ class EditorWidget(QWidget):
         worker.wait(5000)
         return holder["img"], holder["info"]
 
+    @staticmethod
+    def _extract_tight_element_source(item) -> tuple[QImage, "QRectF"]:
+        """G8: Crop a selected element to its tight non-transparent alpha bbox before enhancing."""
+        from .qt import QRectF
+        if isinstance(item, ImageItem) and not item._image.isNull() and not item.item_effects:
+            raw = effects.to_argb(item._image)
+            bb = effects.content_bbox(raw)
+            r = item.rect.normalized()
+            if bb is not None and bb != raw.rect():
+                tight = raw.copy(bb)
+                iw = max(1.0, float(raw.width()))
+                ih = max(1.0, float(raw.height()))
+                sx = r.width() / iw
+                sy = r.height() / ih
+                local_bb = QRectF(r.left() + bb.left() * sx, r.top() + bb.top() * sy,
+                                  bb.width() * sx, bb.height() * sy)
+                return tight, item.mapRectToScene(local_bb)
+            return raw, item.mapRectToScene(r)
+        raw, local_r = item._render_to_image()
+        bb = effects.content_bbox(raw)
+        if bb is not None:
+            tight = raw.copy(bb)
+            local_bb = QRectF(local_r.left() + bb.left(), local_r.top() + bb.top(),
+                              float(bb.width()), float(bb.height()))
+            return tight, item.mapRectToScene(local_bb)
+        return raw, item.mapRectToScene(local_r)
+
+    def _apply_enhanced_to_image_item(self, item: ImageItem, out_img: QImage,
+                                      tight_scene, keep_orig: bool) -> None:
+        """G8: Place tight enhanced pixels on *item* with no transparent padding; prompt to expand if needed."""
+        import base64, math
+        from .qt import QBuffer, QByteArray, QIODevice
+        sc = self.scene
+        if sc is None:
+            return
+        # Trim any residual transparent border unless keeping original size
+        if not keep_orig:
+            ob = effects.content_bbox(out_img)
+            if ob is not None and ob != out_img.rect():
+                out_img = out_img.copy(ob)
+        target_w = float(tight_scene.width()) if keep_orig else float(out_img.width())
+        target_h = float(tight_scene.height()) if keep_orig else float(out_img.height())
+        if keep_orig:
+            new_x = float(tight_scene.left())
+            new_y = float(tight_scene.top())
+        else:
+            cx, cy = float(tight_scene.center().x()), float(tight_scene.center().y())
+            new_x = cx - target_w / 2.0
+            new_y = cy - target_h / 2.0
+
+        uid = item.uid
+        doc = sc.doc_rect()
+        if target_w > doc.width() or target_h > doc.height():
+            if sc.confirm_expand_canvas(int(round(target_w)), int(round(target_h)),
+                                        int(doc.width()), int(doc.height()),
+                                        what="The enhanced element"):
+                new_w = max(int(doc.width()), int(math.ceil(target_w)))
+                new_h = max(int(doc.height()), int(math.ceil(target_h)))
+                sc.resize_canvas(new_w, new_h, anchor=(0.5, 0.5))
+                item = sc.item_by_uid(uid) or item
+                doc2 = sc.doc_rect()
+                new_x = max(0.0, (doc2.width() - target_w) / 2.0)
+                new_y = max(0.0, (doc2.height() - target_h) / 2.0)
+
+        ba = QByteArray()
+        buf = QBuffer(ba)
+        buf.open(QIODevice.OpenModeFlag.WriteOnly)
+        out_img.save(buf, "PNG")
+        b64 = base64.b64encode(bytes(ba)).decode("ascii")
+        sc.update_items(
+            [item], "Enhance",
+            image_b64=b64,
+            x=new_x,
+            y=new_y,
+            rect=[0.0, 0.0, target_w, target_h],
+        )
+
     def _enhance_effect(self):
         if not self.scene:
             return
         sel = self.scene.selected_annotations()
         single_item = sel[0] if len(sel) == 1 else None
-        src = single_item._render_to_image()[0] if single_item is not None else self.scene.base_image
+        tight_scene = None
+        if single_item is not None:
+            src, tight_scene = self._extract_tight_element_source(single_item)
+        else:
+            src = self.scene.base_image
         esrgan = getattr(self.settings, "realesrgan_path", "")
-        d = EnhanceDialog(src, realesrgan_path=esrgan, parent=self)
+        d = EnhanceDialog(src, realesrgan_path=esrgan, parent=self,
+                          default_keep_original=(single_item is not None))
         if qt_exec(d) != QDialog.DialogCode.Accepted:
             return
         scale = d.scale_factor()
@@ -3145,18 +3209,7 @@ class EditorWidget(QWidget):
             sc = self.scene
             if single_item is not None:
                 if isinstance(single_item, ImageItem):
-                    import base64
-                    from .qt import QBuffer, QByteArray, QIODevice
-                    ba = QByteArray()
-                    buf = QBuffer(ba)
-                    buf.open(QIODevice.OpenModeFlag.WriteOnly)
-                    out_img.save(buf, "PNG")
-                    b64 = base64.b64encode(bytes(ba)).decode("ascii")
-                    sc.update_items(
-                        [single_item], "Enhance",
-                        image_b64=b64,
-                        rect=[0.0, 0.0, float(out_img.width()), float(out_img.height())],
-                    )
+                    self._apply_enhanced_to_image_item(single_item, out_img, tight_scene, keep_orig)
                 else:
                     self.apply_effect("enhance", scale=scale, strength=strength,
                                       mode="lanczos", keep_original_size=keep_orig)
@@ -3174,9 +3227,20 @@ class EditorWidget(QWidget):
                     f"{', kept original size' if keep_orig else ''})"
                 )
         else:
-            self.apply_effect("enhance", scale=scale, strength=strength,
-                              mode="lanczos", realesrgan_bin=esrgan,
-                              keep_original_size=keep_orig, model=model)
+            if single_item is not None and isinstance(single_item, ImageItem):
+                out_img, _shift = effects.enhance_image(
+                    src, scale=scale, strength=strength, mode="lanczos",
+                    realesrgan_bin=esrgan, keep_original_size=keep_orig, model=model,
+                )
+                self._apply_enhanced_to_image_item(single_item, out_img, tight_scene, keep_orig)
+                self.status.emit(
+                    f"Enhanced selected item (Fast {scale}x"
+                    f"{', kept original size' if keep_orig else ''})"
+                )
+            else:
+                self.apply_effect("enhance", scale=scale, strength=strength,
+                                  mode="lanczos", realesrgan_bin=esrgan,
+                                  keep_original_size=keep_orig, model=model)
 
     def canvas_size_dialog(self):
         if not self.scene:

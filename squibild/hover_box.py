@@ -466,17 +466,48 @@ class HoverEditPopup(QFrame):
         self.raise_()
 
     def _position_near(self, item: AnnotationItem):
-        srect = item.mapRectToScene(item.content_rect())
-        top_left = self.view.mapFromScene(srect.topLeft())
-        bottom_left = self.view.mapFromScene(srect.bottomLeft())
+        """G4: Place popup to the RIGHT of the element (so dropdowns never cover it).
+        Fallback order: right -> left -> below -> above."""
+        srect = item.mapRectToScene(item.content_rect().normalized())
+        tl = self.view.mapFromScene(srect.topLeft())
+        br = self.view.mapFromScene(srect.bottomRight())
+        el_l, el_r = min(tl.x(), br.x()), max(tl.x(), br.x())
+        el_t, el_b = min(tl.y(), br.y()), max(tl.y(), br.y())
         vp = self.view.viewport().rect()
         pw, ph = self.width(), self.height()
-        x = max(6, min(top_left.x(), vp.width() - pw - 6))
-        y = top_left.y() - ph - 10
-        if y < 6:
-            y = bottom_left.y() + 12
-        if y + ph > vp.height() - 6:
-            y = max(6, vp.height() - ph - 6)
+        margin = 6
+        gap = 12
+
+        def _clamp(v: int, lo: int, hi: int) -> int:
+            return lo if hi < lo else max(lo, min(v, hi))
+
+        # 1. Right of element
+        rx = el_r + gap
+        if rx + pw <= vp.width() - margin:
+            y = _clamp(el_t, margin, vp.height() - ph - margin)
+            self.move(int(rx), int(y))
+            return
+        # 2. Left of element
+        lx = el_l - pw - gap
+        if lx >= margin:
+            y = _clamp(el_t, margin, vp.height() - ph - margin)
+            self.move(int(lx), int(y))
+            return
+        # 3. Below element
+        by = el_b + gap
+        if by + ph <= vp.height() - margin:
+            x = _clamp(el_l, margin, vp.width() - pw - margin)
+            self.move(int(x), int(by))
+            return
+        # 4. Above element
+        ay = el_t - ph - gap
+        if ay >= margin:
+            x = _clamp(el_l, margin, vp.width() - pw - margin)
+            self.move(int(x), int(ay))
+            return
+        # Fallback if element fills the viewport: side with most room, clamped
+        x = _clamp(el_r + gap, margin, vp.width() - pw - margin)
+        y = _clamp(el_t, margin, vp.height() - ph - margin)
         self.move(int(x), int(y))
 
     def _row(self) -> QHBoxLayout:
@@ -888,11 +919,13 @@ class HoverEditPopup(QFrame):
     # ---- Text -----------------------------------------------------------
     def _build_text_controls(self, item: TextItem):
         r1 = self._row()
+        r1.addWidget(QLabel("Font:"))
         fc = QFontComboBox()
         fc.setMaximumWidth(140)
         fc.setCurrentText(item.font_family)
         fc.currentTextChanged.connect(lambda v: self._update("Font", font_family=v))
         r1.addWidget(fc)
+        r1.addWidget(QLabel("Size:"))
         fs = FontSizeCombo()
         if getattr(item, "auto_fit", False):
             fs.set_auto()

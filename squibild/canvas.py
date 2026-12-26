@@ -654,6 +654,7 @@ class CanvasScene(QGraphicsScene):
         self._lifted_drag_offset: QPointF = QPointF()
         self._lifted_drag_start_pos: tuple[float, float] | None = None
         self._dragging_item: bool = False
+        self._inline_handle_item: AnnotationItem | None = None
         self._edge_highlight = QGraphicsPathItem()
         ep = QPen(QColor("#1a73e8"), 3.0)
         ep.setCosmetic(True)
@@ -684,6 +685,20 @@ class CanvasScene(QGraphicsScene):
 
     def on_item_hover_leave(self, item: AnnotationItem):
         self.item_hovered.emit(None)
+
+    def on_item_handle_moved(self, item: AnnotationItem):
+        """G3/G7: Keep inline editor and hover popup synced live while dragging resize/curve handles."""
+        view = self.views()[0] if self.views() else None
+        if view is None:
+            return
+        ed = getattr(view, "_inline_editor", None)
+        if ed is not None and getattr(view, "_inline_uid", None) == item.uid:
+            if isinstance(item, TextItem) and not item.curved and not getattr(item, "auto_fit", False):
+                ed._min_box_rect = QRectF(item.rect)
+            ed.sync_from_item(item, set_text=False)
+        hp = getattr(view, "hover_popup", None)
+        if hp is not None and hp.isVisible() and hp.item_uid == item.uid:
+            hp._position_near(item)
 
     def is_interacting(self) -> bool:
         """F5: True while a drag, resize, draw, or marquee gesture is in progress."""
@@ -1125,20 +1140,25 @@ class CanvasScene(QGraphicsScene):
         self.status_message.emit(f"Pasted {len(uids)} floating element{'s' if len(uids) != 1 else ''}")
         return uids
 
-    def confirm_expand_on_paste(self, img_w: int, img_h: int, canvas_w: int, canvas_h: int) -> bool:
-        """Ask the user whether to expand the canvas when a pasted image is larger than the canvas."""
+    def confirm_expand_canvas(self, img_w: int, img_h: int, canvas_w: int, canvas_h: int,
+                              what: str = "The pasted image") -> bool:
+        """Ask the user whether to expand the canvas when an image/element is larger than the canvas."""
         parent = self.views()[0] if self.views() else None
         if parent is None:
             return False
         ans = QMessageBox.question(
             parent,
             "Expand Canvas?",
-            f"The pasted image ({img_w} × {img_h}) is larger than the current canvas "
-            f"({canvas_w} × {canvas_h}).\n\nExpand the canvas to fit the pasted image?",
+            f"{what} ({img_w} × {img_h}) is larger than the current canvas "
+            f"({canvas_w} × {canvas_h}).\n\nExpand the canvas to fit?",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.Yes,
         )
         return ans == QMessageBox.StandardButton.Yes
+
+    def confirm_expand_on_paste(self, img_w: int, img_h: int, canvas_w: int, canvas_h: int) -> bool:
+        """Ask the user whether to expand the canvas when a pasted image is larger than the canvas."""
+        return self.confirm_expand_canvas(img_w, img_h, canvas_w, canvas_h, what="The pasted image")
 
     def paste_from_clipboard(self, pos: QPointF | None = None, ask_expand: bool = True) -> str | None:
         items = clipboard_snagpak_items()
@@ -1460,13 +1480,76 @@ class CanvasScene(QGraphicsScene):
             return False
         return self.set_canvas_rect(r, text="Crop")
 
+    def crop_to_selection(self) -> bool:
+        """G1: Crop canvas to the active marquee rect (1 undo step), keeping visible elements in place."""
+        if self.marquee is None:
+            return False
+        r = self.marquee.scene_rect().toAlignedRect().intersected(self.doc_rect().toRect())
+        if r.isEmpty():
+            self.clear_marquee()
+            return False
+        before = self.snapshot()
+        img = effects.expand_canvas(self.base_image, r, self.canvas_fill())
+        dx, dy = -r.left(), -r.top()
+        new_canvas = QRectF(0.0, 0.0, float(r.width()), float(r.height()))
+        kept_items = []
+        for d in before["items"]:
+            d2 = dict(d)
+            d2["x"] = float(d2.get("x", 0.0)) + dx
+            d2["y"] = float(d2.get("y", 0.0)) + dy
+            try:
+                tmp = item_from_dict(d2)
+                srect = tmp.mapRectToScene(tmp.content_rect().normalized())
+            except Exception:
+                srect = QRectF(d2["x"], d2["y"], 1.0, 1.0)
+            if srect.intersects(new_canvas):
+                kept_items.append(d2)
+        after = {"image": img, "items": kept_items, "step": before["step"]}
+        self.clear_marquee()
+        self.undo_stack.push(SnapshotCommand(self, before, after, "Crop to Selection"))
+        self.status_message.emit(f"Cropped to selection ({r.width()} × {r.height()})")
+        return True
+
+    def _item_non_transparent_scene_bbox(self, it: AnnotationItem) -> QRect | None:
+        """G8: Tight scene-coordinate bbox of actual non-transparent pixels for a floating item."""
+        if not it.isVisible():
+            return None
+        if isinstance(it, ImageItem) and not it._image.isNull() and not it.item_effects:
+            ib = effects.content_bbox(it._image)
+            if ib is None:
+                return None
+            iw = max(1.0, float(it._image.width()))
+            ih = max(1.0, float(it._image.height()))
+            r = it.rect.normalized()
+            sx = r.width() / iw
+            sy = r.height() / ih
+            local_r = QRectF(r.left() + ib.left() * sx, r.top() + ib.top() * sy,
+                             ib.width() * sx, ib.height() * sy)
+            return it.mapRectToScene(local_r).toAlignedRect()
+        img, local_r = it._render_to_image()
+        ib = effects.content_bbox(img)
+        if ib is None:
+            return None
+        tight_local = QRectF(local_r.left() + ib.left(), local_r.top() + ib.top(),
+                             float(ib.width()), float(ib.height()))
+        return it.mapRectToScene(tight_local).toAlignedRect()
+
     def crop_to_content(self) -> bool:
-        """#12: Trim empty/transparent margins around the canvas content."""
+        """#12 / G8: Trim empty/transparent margins around actual non-transparent base + visible item pixels."""
         bb = effects.content_bbox(self.base_image)
+        for it in self.annotation_items():
+            ib = self._item_non_transparent_scene_bbox(it)
+            if ib is not None and not ib.isEmpty():
+                bb = ib if bb is None else bb.united(ib)
         if bb is None:
             self.status_message.emit("Canvas is completely empty")
             return False
-        if bb == self.doc_rect().toRect():
+        doc = self.doc_rect().toRect()
+        bb = bb.intersected(doc)
+        if bb.isEmpty():
+            self.status_message.emit("Canvas is completely empty")
+            return False
+        if bb == doc:
             self.status_message.emit("No empty or transparent space to trim")
             return False
         ok = self.set_canvas_rect(bb, text="Crop to Content")
@@ -1750,6 +1833,27 @@ class CanvasScene(QGraphicsScene):
         pos = e.scenePos()
         view = self.views()[0] if self.views() else None
         if view is not None and getattr(view, "_inline_editor", None) is not None:
+            ed = view._inline_editor
+            ed_item = self.item_by_uid(getattr(view, "_inline_uid", None))
+            if ed_item is not None:
+                hkey = ed_item.handle_at(ed_item.mapFromScene(pos))
+                if hkey is not None:
+                    # G3/G7: Dragging a resize or curve handle while inline-editing stays in edit mode
+                    ed_item._active_handle = hkey
+                    self._inline_handle_item = ed_item
+                    e.accept()
+                    return
+                if isinstance(ed_item, TextItem) and ed_item.curved:
+                    sbr = ed_item.mapRectToScene(ed_item.boundingRect())
+                    if sbr.contains(pos):
+                        idx = ed_item.curved_char_index_at(ed_item.mapFromScene(pos))
+                        cur = ed.textCursor()
+                        cur.setPosition(idx)
+                        ed.setTextCursor(cur)
+                        ed.setFocus()
+                        ed._sync_curved_cursor()
+                        e.accept()
+                        return
             if self._inline_click_on_edited_item(pos):
                 # F9: Clicking inside the on-canvas WYSIWYG editor moves the caret directly.
                 return super().mousePressEvent(e)
@@ -1929,7 +2033,11 @@ class CanvasScene(QGraphicsScene):
             return
 
         d = self.new_item_dict(self.tool, pos.x(), pos.y())
+        if self.tool == "text":
+            d["text"] = ""
         self._creating = item_from_dict(d)
+        if self.tool == "text":
+            self._creating._creating_preview = True
         self._create_start = pos
         self._creating.set_drag_geometry(QPointF(0, 0), QPointF(0, 0))
         self.addItem(self._creating)
@@ -1952,6 +2060,16 @@ class CanvasScene(QGraphicsScene):
         self._refresh_base()
 
     def mouseMoveEvent(self, e):
+        if self._inline_handle_item is not None:
+            it = self._inline_handle_item
+            if it._active_handle:
+                it.prepareGeometryChange()
+                it.move_handle(it._active_handle, it.mapFromScene(e.scenePos()),
+                               bool(e.modifiers() & Qt.KeyboardModifier.ShiftModifier))
+                it.update()
+                self.on_item_handle_moved(it)
+            e.accept()
+            return
         if self._dragging_canvas_handle is not None:
             self._dragging_canvas_handle.drag_to(e.scenePos())
             e.accept()
@@ -2024,6 +2142,15 @@ class CanvasScene(QGraphicsScene):
         self.item_activated.emit(uid)
 
     def mouseReleaseEvent(self, e):
+        if self._inline_handle_item is not None:
+            it = self._inline_handle_item
+            it._active_handle = None
+            self._inline_handle_item = None
+            view = self.views()[0] if self.views() else None
+            if view is not None and getattr(view, "_inline_editor", None) is not None:
+                view._inline_editor.setFocus()
+            e.accept()
+            return
         if self._dragging_canvas_handle is not None:
             h = self._dragging_canvas_handle
             self._dragging_canvas_handle = None
@@ -2238,10 +2365,11 @@ def _app_click_dispatcher():
 
 
 class WysiwygTextEditor(QGraphicsTextItem):
-    """F9: True on-canvas WYSIWYG text editor (QGraphicsTextItem with TextEditorInteraction).
+    """F9 / G3 / G7: True on-canvas WYSIWYG text editor (QGraphicsTextItem with TextEditorInteraction).
 
-    Rendered directly in scene coordinates over the edited Text/Callout/Step item so what you
-    type is identical to what appears on the canvas, at any zoom level, with no separate box.
+    Rendered directly in scene coordinates over the edited Text/Callout/Step item with ONE box
+    (the item's own selection frame, no second editor rect). For curved TextItem, keyboard input
+    and cursor state are driven here while the curved text + caret render directly on the curve.
     """
 
     def __init__(self, view: "CanvasView", item: AnnotationItem):
@@ -2253,12 +2381,39 @@ class WysiwygTextEditor(QGraphicsTextItem):
         self._min_box_rect = QRectF(self._box_rect)
         self._updating = False
         self._stylesheet = ""
+        self._caret_timer = QTimer(self)
+        self._caret_timer.setInterval(530)
+        self._caret_timer.timeout.connect(self._toggle_curved_caret)
         self.setZValue(990_000)
         self.setTextInteractionFlags(Qt.TextInteractionFlag.TextEditorInteraction)
         self.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIsFocusable, True)
         self.document().setDocumentMargin(0.0)
         self.sync_from_item(item, set_text=True)
         self.document().contentsChanged.connect(self._on_contents_changed)
+
+    def _is_curved_text(self) -> bool:
+        return isinstance(self._item, TextItem) and bool(self._item.curved)
+
+    def _toggle_curved_caret(self) -> None:
+        if not self._is_curved_text():
+            self._caret_timer.stop()
+            return
+        self._item._inline_caret_visible = not getattr(self._item, "_inline_caret_visible", True)
+        self._item.update()
+
+    def _sync_curved_cursor(self) -> None:
+        if not self._is_curved_text():
+            return
+        cur = self.textCursor()
+        self._item._inline_cursor_pos = cur.position()
+        self._item._inline_sel_start = cur.selectionStart()
+        self._item._inline_sel_end = cur.selectionEnd()
+        self._item._inline_caret_visible = True
+        self._item.update()
+
+    def stop_timers(self) -> None:
+        if self._caret_timer.isActive():
+            self._caret_timer.stop()
 
     def text(self) -> str:
         return self.toPlainText()
@@ -2270,6 +2425,7 @@ class WysiwygTextEditor(QGraphicsTextItem):
         cur = self.textCursor()
         cur.select(getattr(cur, 'SelectionType', cur).Document)
         self.setTextCursor(cur)
+        self._sync_curved_cursor()
 
     def styleSheet(self) -> str:
         return self._stylesheet
@@ -2308,6 +2464,17 @@ class WysiwygTextEditor(QGraphicsTextItem):
             top_y = inner.top() + max(0.0, (inner.height() - doc_h) / 2.0)
             scene_pos = item.mapToScene(QPointF(inner.left(), top_y))
             self.setPos(scene_pos)
+            if isinstance(item, TextItem) and item.curved:
+                item._editing_inline = True
+                item._editing_inline_curved = True
+                self._sync_curved_cursor()
+                if not self._caret_timer.isActive():
+                    self._caret_timer.start()
+            else:
+                if isinstance(item, TextItem):
+                    item._editing_inline_curved = False
+                if self._caret_timer.isActive():
+                    self._caret_timer.stop()
         finally:
             self._updating = False
 
@@ -2322,7 +2489,11 @@ class WysiwygTextEditor(QGraphicsTextItem):
             return
         txt = self.toPlainText()
         it.text = txt
-        if isinstance(it, TextItem) and not it.curved:
+        if isinstance(it, TextItem) and it.curved:
+            it.prepareGeometryChange()
+            self._sync_curved_cursor()
+            it.update()
+        elif isinstance(it, TextItem) and not it.curved:
             if getattr(it, "auto_fit", False):
                 new_sz = it.compute_auto_fit_size(it.rect, txt)
                 if new_sz != it.font_size:
@@ -2342,13 +2513,10 @@ class WysiwygTextEditor(QGraphicsTextItem):
             parent_editor.sync_inline_text(self._uid, txt)
 
     def paint(self, painter, option, widget=None):
-        painter.save()
-        pen = QPen(QColor("#1a73e8"), 0, Qt.PenStyle.DashLine)
-        pen.setCosmetic(True)
-        painter.setPen(pen)
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.drawRect(self.boundingRect())
-        painter.restore()
+        # G7: Curved text renders directly on the curve (with its own caret/selection)
+        if self._is_curved_text():
+            return
+        # G3: Do NOT paint a second editor rect — TextItem's own selection frame is the ONE box.
         opt = QStyleOptionGraphicsItem(option)
         from .qt import QStyle
         sf = getattr(QStyle, 'StateFlag', QStyle)
@@ -2377,6 +2545,8 @@ class WysiwygTextEditor(QGraphicsTextItem):
                 e.accept()
                 return
         super().keyPressEvent(e)
+        if self._is_curved_text():
+            self._sync_curved_cursor()
 
 
 class ZoomOverlayWidget(QFrame):
@@ -2557,6 +2727,16 @@ class CanvasView(QGraphicsView):
         sc = self.scene()
         if sc is None:
             return
+        # G8: Clear, visible canvas perimeter border so out-of-canvas regions read clearly
+        doc = sc.doc_rect()
+        if not doc.isEmpty():
+            painter.save()
+            bpen = QPen(QColor(130, 140, 155, 190), 1.0)
+            bpen.setCosmetic(True)
+            painter.setPen(bpen)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawRect(doc)
+            painter.restore()
         z = self.zoom()
         # #6: Crisp pixel grid at extreme zoom (>= 800%)
         if z >= 8.0:
@@ -2880,15 +3060,21 @@ class CanvasView(QGraphicsView):
         orig_rect = getattr(self, "_inline_orig_rect", None)
         self._inline_editor = None
         self._inline_uid = None
+        if hasattr(ed, "stop_timers"):
+            ed.stop_timers()
         text = ed.text()
+        min_box_rect = getattr(ed, "_min_box_rect", orig_rect)
         sc = self.scene()
         if ed.scene() is not None:
             ed.scene().removeItem(ed)
         if sc is not None:
             sc.inline_editing = False
         it = sc.item_by_uid(uid) if sc is not None and uid is not None else None
+        cur_rect = QRectF(it.rect) if (it is not None and hasattr(it, "rect")) else orig_rect
         if it is not None:
             it._editing_inline = False
+            if isinstance(it, TextItem):
+                it._editing_inline_curved = False
             it.text = orig_text
             if orig_fs is not None and (not commit or getattr(it, "auto_fit", False)):
                 it.font_size = orig_fs
@@ -2903,11 +3089,13 @@ class CanvasView(QGraphicsView):
             else:
                 props = {"text": text}
                 if isinstance(it, TextItem) and not it.curved:
+                    target_rect = cur_rect if cur_rect is not None else it.rect
                     if getattr(it, "auto_fit", False):
-                        props["font_size"] = it.compute_auto_fit_size(it.rect, text)
+                        props["rect"] = [target_rect.x(), target_rect.y(), target_rect.width(), target_rect.height()]
+                        props["font_size"] = it.compute_auto_fit_size(target_rect, text)
                         props["auto_fit"] = True
                     else:
-                        final_rect = it.compute_manual_box_rect(text, base_rect=orig_rect)
+                        final_rect = it.compute_manual_box_rect(text, base_rect=min_box_rect)
                         props["rect"] = [final_rect.x(), final_rect.y(), final_rect.width(), final_rect.height()]
                 sc.update_items([it], "Edit Text", **props)
         self.hover_popup.unlock()
@@ -2934,6 +3122,7 @@ class CanvasView(QGraphicsView):
             menu.addAction("Copy", sc.copy_marquee_to_clipboard)
             paste_act = menu.addAction("Paste", lambda: sc.paste_from_clipboard(scene_pos))
             paste_act.setEnabled(has_cb)
+            menu.addAction("Crop to Selection", sc.crop_to_selection)
             menu.addSeparator()
             menu.addAction("Clear Selection", sc.clear_marquee)
         else:

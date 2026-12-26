@@ -105,7 +105,6 @@ DEFAULT_TOOL_HOTKEYS: dict[str, str] = {
     "erase": "E",
     "fill": "F",
     "cutout": "X",
-    "crop": "K",
     "effects": "G",
 }
 ACTIONS = ("editor", "clipboard", "library")

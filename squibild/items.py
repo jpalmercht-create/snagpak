@@ -7,6 +7,7 @@ a plain dict (stored as JSON in the library).
 from __future__ import annotations
 
 import base64
+import bisect
 import math
 import random
 import uuid
@@ -382,7 +383,7 @@ class AnnotationItem(QGraphicsItem):
         p.setBrush(QColor("white"))
         for key, pt in self.handles().items():
             is_hot = (key == self._hovered_handle or key == self._active_handle)
-            if key in ("c1", "c2", "tail"):
+            if key in ("c1", "c2", "tp1", "tp2", "tail"):
                 p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
                 r = hs * (0.85 if is_hot else 0.65)
                 if is_hot:
@@ -419,7 +420,12 @@ class AnnotationItem(QGraphicsItem):
         if not self.isSelected():
             return None
         hs = self._hsize() * 1.9
-        for key, pt in self.handles().items():
+        handles = self.handles()
+        priority = ("c1", "c2", "tp1", "tp2", "tail")
+        ordered = [(k, handles[k]) for k in priority if k in handles] + [
+            (k, v) for k, v in handles.items() if k not in priority
+        ]
+        for key, pt in ordered:
             if abs(pos.x() - pt.x()) <= hs / 2 and abs(pos.y() - pt.y()) <= hs / 2:
                 return key
         return None
@@ -438,6 +444,9 @@ class AnnotationItem(QGraphicsItem):
             self.move_handle(self._active_handle, e.pos(),
                              bool(e.modifiers() & Qt.KeyboardModifier.ShiftModifier))
             self.update()
+            sc = self.scene()
+            if sc is not None and hasattr(sc, "on_item_handle_moved"):
+                sc.on_item_handle_moved(self)
             return
         super().mouseMoveEvent(e)
 
@@ -919,6 +928,12 @@ class TextItem(RectItem):
         self.outline_width = 2.0
         self.auto_fit = True
         self._editing_inline = False
+        self._editing_inline_curved = False
+        self._creating_preview = False
+        self._inline_cursor_pos = 0
+        self._inline_sel_start = 0
+        self._inline_sel_end = 0
+        self._inline_caret_visible = True
         # v3.4.4: curved text (cubic Bezier, same c1/c2 handles as arrows) + size taper
         self.curved = False
         self.taper = 0
@@ -927,6 +942,10 @@ class TextItem(RectItem):
         self.curve_p2 = QPointF(100, 0)
         self.ctrl1 = QPointF(33, -30)
         self.ctrl2 = QPointF(66, -30)
+        # G7: cached special-text layout/paths/bounds so paint & boundingRect are O(1)
+        self._special_cache_key = None
+        self._special_cache_val = None
+        self._layout_compute_count = 0
 
     AUTO_FIT_MIN = 8
     AUTO_FIT_MAX = 72
@@ -1050,6 +1069,8 @@ class TextItem(RectItem):
             self.curve_ready = True
         if "curved" in d:
             self.set_curved(bool(d["curved"]))
+        if "rect" in d and "font_size" not in d and getattr(self, "auto_fit", False) and not self.curved:
+            self.font_size = self.compute_auto_fit_size(self.rect)
 
     def make_font(self) -> QFont:
         f = super().make_font()
@@ -1119,13 +1140,15 @@ class TextItem(RectItem):
         return inner, fm, lh, y
 
     def _line_advances(self, line: str, fm: QFontMetricsF, scales: list[float]) -> list[float]:
+        # G7: O(n) per-character advance (avoids O(n^2) prefix slicing & shaping)
         adv = []
+        cache: dict[str, float] = {}
         for i, ch in enumerate(line):
-            if i + 1 < len(line):
-                a = fm.horizontalAdvance(line[: i + 1]) - fm.horizontalAdvance(line[:i])
-            else:
-                a = fm.horizontalAdvance(ch)
-            adv.append(max(0.0, a) * scales[i])
+            a = cache.get(ch)
+            if a is None:
+                a = max(0.0, float(fm.horizontalAdvance(ch)))
+                cache[ch] = a
+            adv.append(a * scales[i])
         return adv
 
     def auto_span(self) -> tuple[QPointF, QPointF]:
@@ -1169,58 +1192,142 @@ class TextItem(RectItem):
         path.cubicTo(self.ctrl1, self.ctrl2, self.curve_p2)
         return path
 
+    @staticmethod
+    def _build_curve_lut(p0: QPointF, p1: QPointF, p2: QPointF, p3: QPointF, steps: int = 128):
+        """G7: Pre-sample cubic Bezier into an arc-length LUT (avoids slow QPainterPath.percentAtLength)."""
+        x0, y0 = p0.x(), p0.y()
+        x1, y1 = p1.x(), p1.y()
+        x2, y2 = p2.x(), p2.y()
+        x3, y3 = p3.x(), p3.y()
+        xs: list[float] = []
+        ys: list[float] = []
+        angs: list[float] = []
+        ss: list[float] = []
+        cum = 0.0
+        px, py = x0, y0
+        for i in range(steps + 1):
+            t = i / steps
+            mt = 1.0 - t
+            mt2 = mt * mt
+            t2 = t * t
+            x = mt2 * mt * x0 + 3.0 * mt2 * t * x1 + 3.0 * mt * t2 * x2 + t2 * t * x3
+            y = mt2 * mt * y0 + 3.0 * mt2 * t * y1 + 3.0 * mt * t2 * y2 + t2 * t * y3
+            dx = 3.0 * mt2 * (x1 - x0) + 6.0 * mt * t * (x2 - x1) + 3.0 * t2 * (x3 - x2)
+            dy = 3.0 * mt2 * (y1 - y0) + 6.0 * mt * t * (y2 - y1) + 3.0 * t2 * (y3 - y2)
+            if i > 0:
+                cum += math.hypot(x - px, y - py)
+            px, py = x, y
+            if abs(dx) < 1e-9 and abs(dy) < 1e-9:
+                ang = angs[-1] if angs else 0.0
+            else:
+                # Match Qt QPainterPath.angleAtPercent convention (degrees CCW from +X, Y down)
+                ang = -math.degrees(math.atan2(dy, dx))
+            xs.append(x)
+            ys.append(y)
+            angs.append(ang)
+            ss.append(cum)
+        return (ss, xs, ys, angs)
+
+    @staticmethod
+    def _sample_curve_lut(lut, s: float) -> tuple[QPointF, float]:
+        ss, xs, ys, angs = lut
+        L = ss[-1]
+        if L <= 1e-6:
+            return QPointF(xs[0], ys[0]), 0.0
+        if s <= 0.0:
+            a0 = angs[0]
+            rad = math.radians(-a0)
+            return QPointF(xs[0] + math.cos(rad) * s, ys[0] + math.sin(rad) * s), a0
+        if s >= L:
+            a1 = angs[-1]
+            rad = math.radians(-a1)
+            e = s - L
+            return QPointF(xs[-1] + math.cos(rad) * e, ys[-1] + math.sin(rad) * e), a1
+        idx = bisect.bisect_right(ss, s)
+        if idx <= 0:
+            return QPointF(xs[0], ys[0]), angs[0]
+        if idx >= len(ss):
+            return QPointF(xs[-1], ys[-1]), angs[-1]
+        s0, s1 = ss[idx - 1], ss[idx]
+        frac = (s - s0) / (s1 - s0) if s1 > s0 else 0.0
+        x = xs[idx - 1] + (xs[idx] - xs[idx - 1]) * frac
+        y = ys[idx - 1] + (ys[idx] - ys[idx - 1]) * frac
+        # Shortest-arc angle interpolation
+        a0, a1 = angs[idx - 1], angs[idx]
+        da = ((a1 - a0 + 180.0) % 360.0) - 180.0
+        return QPointF(x, y), a0 + da * frac
+
     def _curve_point(self, path: QPainterPath, s: float) -> tuple[QPointF, float]:
         """Point and tangent angle (degrees, Qt convention) at arc length *s*;
         extrapolates linearly past both ends."""
-        L = path.length()
-        if L <= 1e-6:
-            return QPointF(self.curve_p1), 0.0
-        if s < 0.0:
-            a0 = path.angleAtPercent(0.0)
-            t = path.pointAtPercent(min(1.0, 1.0 / L))
-            d = t - self.curve_p1
-            n = math.hypot(d.x(), d.y()) or 1.0
-            return QPointF(self.curve_p1.x() + d.x() / n * s, self.curve_p1.y() + d.y() / n * s), a0
-        if s > L:
-            a1 = path.angleAtPercent(1.0)
-            t = path.pointAtPercent(max(0.0, 1.0 - 1.0 / L))
-            d = self.curve_p2 - t
-            n = math.hypot(d.x(), d.y()) or 1.0
-            e = s - L
-            return QPointF(self.curve_p2.x() + d.x() / n * e, self.curve_p2.y() + d.y() / n * e), a1
-        pct = path.percentAtLength(s)
-        return path.pointAtPercent(pct), path.angleAtPercent(pct)
+        self.ensure_curve()
+        lut = self._build_curve_lut(self.curve_p1, self.ctrl1, self.ctrl2, self.curve_p2)
+        return self._sample_curve_lut(lut, s)
 
-    def glyph_layout(self) -> list[dict]:
-        """Placement of every character: dict(ch, x, y, angle, scale, adv, base_adv, line).
+    def _special_cache_key_now(self):
+        if self.curved:
+            self.ensure_curve()
+            cpts = (
+                round(self.curve_p1.x(), 2), round(self.curve_p1.y(), 2),
+                round(self.ctrl1.x(), 2), round(self.ctrl1.y(), 2),
+                round(self.ctrl2.x(), 2), round(self.ctrl2.y(), 2),
+                round(self.curve_p2.x(), 2), round(self.curve_p2.y(), 2),
+            )
+        else:
+            cpts = None
+        return (
+            self.text,
+            self.font_family,
+            int(self.font_size),
+            bool(self.bold),
+            bool(self.italic),
+            bool(self.underline),
+            bool(self.curved),
+            int(self.taper),
+            round(self.rect.x(), 2),
+            round(self.rect.y(), 2),
+            round(self.rect.width(), 2),
+            round(self.rect.height(), 2),
+            cpts,
+        )
 
-        Straight text: characters share the baseline, left aligned at the inner left.
-        Curved text: each line is centred on the curve by arc length; later lines are
-        offset along the curve normal (downwards)."""
+    def _get_special_cache(self):
+        key = self._special_cache_key_now()
+        if self._special_cache_key == key and self._special_cache_val is not None:
+            return self._special_cache_val
+        self._layout_compute_count += 1
         inner, fm, lh, y0 = self._base_layout()
         lines = self._lines()
         out: list[dict] = []
-        path = self.curve_path() if self.curved else None
-        L = path.length() if path is not None else 0.0
+        lut = None
+        L = 0.0
+        if self.curved:
+            self.ensure_curve()
+            lut = self._build_curve_lut(self.curve_p1, self.ctrl1, self.ctrl2, self.curve_p2)
+            L = lut[0][-1]
         n_lines = len(lines)
+        line_meta: list[dict] = []
         for li, line in enumerate(lines):
             scales = self.taper_scales(len(line))
             advs = self._line_advances(line, fm, scales)
             total = sum(advs)
-            if path is None:
+            if lut is None:
                 x = inner.left()
                 y = y0 + li * lh
+                line_meta.append({"s0": x, "off": 0.0, "y": y, "total": total, "advs": advs, "scales": scales, "line": line})
                 for i, ch in enumerate(line):
                     out.append({"ch": ch, "x": x + advs[i] / 2.0, "y": y, "angle": 0.0,
                                 "scale": scales[i], "adv": advs[i], "line": li,
                                 "start": x})
                     x += advs[i]
             else:
-                s = (L - total) / 2.0
+                s0 = (L - total) / 2.0
                 off = (li - (n_lines - 1) / 2.0) * lh
+                line_meta.append({"s0": s0, "off": off, "y": y0, "total": total, "advs": advs, "scales": scales, "line": line})
+                s = s0
                 for i, ch in enumerate(line):
                     mid = s + advs[i] / 2.0
-                    pt, ang = self._curve_point(path, mid)
+                    pt, ang = self._sample_curve_lut(lut, mid)
                     rad = math.radians(ang)
                     # downward normal = tangent rotated +90deg in screen coords
                     nx, ny = math.sin(rad), math.cos(rad)
@@ -1228,16 +1335,12 @@ class TextItem(RectItem):
                                 "angle": ang, "scale": scales[i], "adv": advs[i], "line": li,
                                 "start": s})
                     s += advs[i]
-        return out
 
-    def _glyph_paths(self):
-        """(fill path, list of underline segments as (QTransform-free) tuples)."""
         f = self.make_font()
         f.setUnderline(False)
-        fm = QFontMetricsF(f)
         fill = QPainterPath()
         unders = []
-        for g in self.glyph_layout():
+        for g in out:
             if not g["ch"].strip():
                 continue
             base_adv = g["adv"] / g["scale"] if g["scale"] else 0.0
@@ -1256,7 +1359,97 @@ class TextItem(RectItem):
                 tr2.translate(g["x"], g["y"])
                 tr2.rotate(-g["angle"])
                 unders.append((tr2.map(a), tr2.map(b), g["scale"]))
+
+        gb = fill.boundingRect()
+        val = (out, fill, unders, gb, lut, line_meta, fm.ascent(), fm.descent(), lh)
+        self._special_cache_key = key
+        self._special_cache_val = val
+        return val
+
+    def glyph_layout(self) -> list[dict]:
+        """Placement of every character: dict(ch, x, y, angle, scale, adv, line, start)."""
+        return self._get_special_cache()[0]
+
+    def _glyph_paths(self):
+        """(fill path, list of underline segments as (QTransform-free) tuples)."""
+        _, fill, unders, *_ = self._get_special_cache()
         return fill, unders
+
+    def curved_caret_pose(self, char_index: int) -> tuple[QPointF, float, float, float]:
+        """G7: Return (baseline_pt, angle_deg, ascent, descent) for caret at *char_index* on curved text."""
+        _, _, _, _, lut, line_meta, ascent, descent, _lh = self._get_special_cache()
+        if lut is None or not line_meta:
+            inner = self.rect.adjusted(self.PAD, self.PAD, -self.PAD, -self.PAD)
+            return QPointF(inner.left(), inner.center().y()), 0.0, ascent, descent
+        idx = max(0, int(char_index))
+        rem = idx
+        chosen_li = len(line_meta) - 1
+        col = len(line_meta[-1]["line"])
+        for li, m in enumerate(line_meta):
+            ln = len(m["line"])
+            if rem <= ln:
+                chosen_li = li
+                col = rem
+                break
+            rem -= (ln + 1)  # +1 for newline
+        m = line_meta[chosen_li]
+        s = m["s0"] + sum(m["advs"][:col])
+        sc = m["scales"][min(col, len(m["scales"]) - 1)] if m["scales"] else 1.0
+        pt, ang = self._sample_curve_lut(lut, s)
+        rad = math.radians(ang)
+        nx, ny = math.sin(rad), math.cos(rad)
+        off = m["off"]
+        return QPointF(pt.x() + nx * off, pt.y() + ny * off), ang, ascent * sc, descent * sc
+
+    def curved_char_index_at(self, local_pt: QPointF) -> int:
+        """G7: Map a click in item coordinates to the nearest character index on curved text."""
+        total_len = len(self.text)
+        best_i = total_len
+        best_d2 = float("inf")
+        for i in range(total_len + 1):
+            pt, _ang, asc, desc = self.curved_caret_pose(i)
+            cy = pt.y() - (asc - desc) * 0.5
+            d2 = (local_pt.x() - pt.x()) ** 2 + (local_pt.y() - cy) ** 2
+            if d2 < best_d2:
+                best_d2 = d2
+                best_i = i
+        return best_i
+
+    def _paint_curved_inline_overlays(self, p: QPainter) -> None:
+        """G7: Paint selection highlight and blinking caret directly along the curve."""
+        sel_a = min(self._inline_sel_start, self._inline_sel_end)
+        sel_b = max(self._inline_sel_start, self._inline_sel_end)
+        out, _, _, _, _lut, _meta, ascent, descent, _lh = self._get_special_cache()
+        if sel_b > sel_a and out:
+            # Map flat char index (skipping newlines) to glyphs
+            flat_i = 0
+            line_prev = 0
+            p.save()
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(26, 115, 232, 75))
+            for g in out:
+                if g["line"] != line_prev:
+                    flat_i += (g["line"] - line_prev)
+                    line_prev = g["line"]
+                if sel_a <= flat_i < sel_b:
+                    p.save()
+                    p.translate(g["x"], g["y"])
+                    p.rotate(-g["angle"])
+                    sc = g["scale"]
+                    p.drawRect(QRectF(-g["adv"] / 2.0, -ascent * sc, g["adv"], (ascent + descent) * sc))
+                    p.restore()
+                flat_i += 1
+            p.restore()
+        if self._inline_caret_visible:
+            pt, ang, asc, desc = self.curved_caret_pose(self._inline_cursor_pos)
+            p.save()
+            p.translate(pt.x(), pt.y())
+            p.rotate(-ang)
+            pen = QPen(self.text_color if self.text_color.alpha() > 80 else QColor("#1a73e8"), 2.0)
+            pen.setCosmetic(True)
+            p.setPen(pen)
+            p.drawLine(QPointF(0.0, -asc), QPointF(0.0, desc))
+            p.restore()
 
     def _paint_special_text(self, p: QPainter):
         path, unders = self._glyph_paths()
@@ -1278,16 +1471,28 @@ class TextItem(RectItem):
             p.drawLine(a, b)
 
     def paint_content(self, p):
+        if getattr(self, "_creating_preview", False):
+            # G5: live rubber-band outline while dragging out a new text box (no placeholder text)
+            p.save()
+            pen = QPen(SELECTION_BLUE, 1.5, Qt.PenStyle.DashLine)
+            pen.setCosmetic(True)
+            p.setPen(pen)
+            p.setBrush(QColor(26, 115, 232, 18))
+            p.drawRect(self.rect.normalized())
+            p.restore()
+            return
         if self.fill.alpha() > 0:
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(self.fill)
             p.drawRoundedRect(self.rect, 6, 6)
-        if getattr(self, "_editing_inline", False):
+        if getattr(self, "_editing_inline", False) and not getattr(self, "_editing_inline_curved", False):
             return
         f = self.make_font()
         inner = self.rect.adjusted(self.PAD, self.PAD, -self.PAD, -self.PAD)
         if self._special_text():
             self._paint_special_text(p)
+            if getattr(self, "_editing_inline_curved", False) and not self._exporting():
+                self._paint_curved_inline_overlays(p)
         elif self.outline_enabled:
             self._draw_outlined_text(p, inner, f)
         else:
@@ -1302,9 +1507,8 @@ class TextItem(RectItem):
     def content_rect(self):
         r = QRectF(self.rect)
         if self._special_text() and self.text:
-            g, unders = self._glyph_paths()
-            gb = g.boundingRect()
-            if self.outline_enabled:
+            _, _, unders, gb, *_ = self._get_special_cache()
+            if self.outline_enabled and not gb.isEmpty():
                 m = max(1.0, self.outline_width * 2.0) / 2.0 + 1.0
                 gb = gb.adjusted(-m, -m, m, m)
             if not gb.isEmpty():

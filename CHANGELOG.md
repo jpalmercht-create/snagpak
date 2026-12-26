@@ -4,6 +4,27 @@ All notable changes to Squibild (formerly SnagPak, and before that SnapTray) are
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses [Semantic Versioning](https://semver.org/).
 
+## [5.0.4] - 2026-12-26
+
+### Added
+
+- **Crop to Selection (G1)**: right-clicking a Select (marquee) box now offers **Crop to Selection** next to Copy and Paste, cropping the canvas to the marquee rect in a single undo step while keeping floating elements in place relative to the image and removing elements fully outside.
+- **WYSIWYG curved-text editing (G7)**: typing edits curved text directly on the curve with a blinking caret and selection highlight—no separate straight-box editor—while keeping the orange curve handles visible and draggable during selection and editing.
+- **Labeled Font and Size controls (G6)**: added clear **Font:** and **Size:** labels in the text popup and options bar.
+
+### Changed
+
+- **Streamlined toolbar & options bar (G1, G2)**: removed the standalone Crop tool (and K hotkey / Crop options page) in favor of edge dragging, Edit Canvas > Crop to Content, and Select > right-click > Crop to Selection; removed the redundant zoom buttons from the bar beneath the toolbar.
+- **Non-obstructing popups (G4)**: element option popups now open to the right of the selected element (falling back to left, below, then above) so dropdowns do not cover what is being previewed.
+- **Live rubber-band text box creation (G5)**: dragging out a new text box draws its dashed outline live with no placeholder "Text" string.
+- **Selected-element AI Enhance & clearer canvas border (G8)**: Enhance on a selected element now crops to its tight non-transparent alpha bounding box before upscaling (eliminating canvas-sized transparent padding), defaults **Keep original size** on, prompts to expand the canvas when an enlarged element exceeds the canvas, and draws a clear foreground border around the canvas perimeter.
+
+### Fixed
+
+- **Single text box & live resize re-fit (G3)**: removed the duplicate inner dashed rect painted by `WysiwygTextEditor`; resizing a text box during or after editing now immediately re-fits Auto text and re-wraps Manual text.
+- **Curved-text freeze (G7)**: eliminated repeated uncached `QPainterPath.percentAtLength()` and O(n²) advance recomputations in `TextItem.content_rect()` / `_glyph_paths()` by pre-sampling the cubic Bezier arc-length LUT and caching layout/paths/bounds.
+- **Content-aware Crop to Content (G8)**: `crop_to_content()` now computes bounds from actual non-transparent pixels of both the base image and visible floating items, ignoring transparent padding.
+
 ## [5.0.3] - 2026-12-25
 
 ### Changed
