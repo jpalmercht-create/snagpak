@@ -401,3 +401,51 @@ def test_g8_whole_image_enhance_still_works(qapp, tmp_path, monkeypatch):
         assert (ed.scene.base_image.width(), ed.scene.base_image.height()) == (240, 160)
     finally:
         ed.shutdown()
+
+
+def test_g8_live_enhanced_item_matches_deserialized_and_survives_move_and_crop(qapp, tmp_path, monkeypatch):
+    """G8 regression: live item after Enhance must match serialize->deserialize exactly, with no stale state/crash."""
+    from squibild.items import item_from_dict
+    ed = _make_editor(tmp_path, monkeypatch, 400, 300, "#00000000")
+    try:
+        sc = ed.scene
+        # Padded ImageItem (400x300) with 60x40 opaque patch at (110, 80)
+        padded = QImage(400, 300, QImage.Format.Format_ARGB32_Premultiplied)
+        padded.fill(Qt.GlobalColor.transparent)
+        p = QPainter(padded)
+        p.fillRect(110, 80, 60, 40, QColor("#2e7d32"))
+        p.end()
+        it = ImageItem(padded)
+        it.setPos(0, 0)
+        uid = sc.add_items([it.to_dict()], "Add Padded")[0]
+        it = sc.item_by_uid(uid)
+        it.setSelected(True)
+
+        # Simulate hovering an effect preview right before Enhance
+        sc.preview_effect("drop_shadow")
+        sc.clear_effect_preview()
+
+        tight_src, tight_scene = ed._extract_tight_element_source(it)
+        out_2x = _make_img(120, 80, "#2e7d32")
+        ed._apply_enhanced_to_image_item(it, out_2x, tight_scene, keep_orig=False)
+
+        live = sc.item_by_uid(uid)
+        assert live is not None
+        rebuilt = item_from_dict(live.to_dict())
+        assert live.pos() == rebuilt.pos()
+        assert live.rect == rebuilt.rect
+        assert live.content_rect() == rebuilt.content_rect()
+        assert live.boundingRect() == rebuilt.boundingRect()
+        assert (live._image.width(), live._image.height()) == (rebuilt._image.width(), rebuilt._image.height())
+        assert live.item_effects == []
+
+        # Move enhanced item, then Crop to Content, then Undo/Redo -> no crash, tight crop
+        sc.move_items([live], 25.0, -15.0)
+        assert sc.crop_to_content() is True
+        assert (sc.base_image.width(), sc.base_image.height()) == (120, 80)
+        sc.undo_stack.undo()
+        assert (sc.base_image.width(), sc.base_image.height()) == (400, 300)
+        sc.undo_stack.redo()
+        assert (sc.base_image.width(), sc.base_image.height()) == (120, 80)
+    finally:
+        ed.shutdown()

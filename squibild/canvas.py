@@ -203,6 +203,12 @@ class ReplaceItemCommand(QUndoCommand):
         old = self.scene.item_by_uid(target["uid"])
         was_sel = old.isSelected() if old is not None else False
         if old is not None:
+            # Clear any transient scene references to *old* before removing it (prevents stale C++ ref crashes)
+            if getattr(self.scene, "_inline_handle_item", None) is old:
+                self.scene._inline_handle_item = None
+            if getattr(self.scene, "_lifted_drag_item", None) is old:
+                self.scene._lifted_drag_item = None
+            self.scene.clear_effect_preview()
             self.scene.removeItem(old)
         new = item_from_dict(target)
         self.scene.addItem(new)
@@ -1337,6 +1343,16 @@ class CanvasScene(QGraphicsScene):
     def add_annotation(self, kind: str, x: float, y: float, **geom) -> str:
         d = self.new_item_dict(kind, x, y, _exact_kind=True, **geom)
         return self.add_items([d], f"Add {KINDS[d['kind']].label}")[0]
+
+    def replace_item_from_dict(self, item: AnnotationItem, after: dict, label: str = "Edit"):
+        """G8: Replace *item* with a freshly deserialized instance from *after* so live state == persisted state."""
+        self.clear_effect_preview()
+        before = item.to_dict()
+        if after == before:
+            return item
+        self.undo_stack.push(ReplaceItemCommand(self, before, after, label))
+        self._remember_item_settings(after)
+        return self.item_by_uid(after["uid"])
 
     def change_item_shape(self, item: AnnotationItem, new_kind: str, **extra) -> bool:
         if new_kind not in KINDS:

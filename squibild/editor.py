@@ -3166,17 +3166,18 @@ class EditorWidget(QWidget):
         buf.open(QIODevice.OpenModeFlag.WriteOnly)
         out_img.save(buf, "PNG")
         b64 = base64.b64encode(bytes(ba)).decode("ascii")
-        sc.update_items(
-            [item], "Enhance",
-            image_b64=b64,
-            x=new_x,
-            y=new_y,
-            rect=[0.0, 0.0, target_w, target_h],
-        )
+        after = item.to_dict()
+        after["image_b64"] = b64
+        after["x"] = new_x
+        after["y"] = new_y
+        after["rect"] = [0.0, 0.0, target_w, target_h]
+        after["item_effects"] = []
+        sc.replace_item_from_dict(item, after, "Enhance")
 
     def _enhance_effect(self):
         if not self.scene:
             return
+        self.scene.clear_effect_preview()
         sel = self.scene.selected_annotations()
         single_item = sel[0] if len(sel) == 1 else None
         tight_scene = None
