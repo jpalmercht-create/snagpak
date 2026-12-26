@@ -2099,6 +2099,10 @@ class EditorWidget(QWidget):
         it = sc.item_by_uid(uid) if sc is not None else None
         if it is None:
             return
+        # Pasted images stay in Select so Select persists through copy/paste/click-off.
+        if sc.tool == "select" and it.kind == "image" and getattr(it, "pasted", False):
+            self._sync_bar_from_item(it)
+            return
         tool = self.KIND_TOOL.get(it.kind)
         if tool is None:
             return
@@ -2287,8 +2291,9 @@ class EditorWidget(QWidget):
             a.setEnabled(has)
         self.effects_button.setEnabled(has)
         sel = bool(has and sc.selected_annotations())
-        for a in (self.act_flatten_sel, self.act_raise, self.act_lower, self.act_delete):
+        for a in (self.act_flatten_sel, self.act_raise, self.act_lower):
             a.setEnabled(sel)
+        self.act_delete.setEnabled(sel or bool(has and sc.marquee is not None))
         self.act_undo.setEnabled(has and sc.undo_stack.canUndo())
         self.act_redo.setEnabled(has and sc.undo_stack.canRedo())
         if has:

@@ -391,6 +391,24 @@ class MainWindow(QMainWindow):
         st = getattr(self, "_pre_capture_state", None)
         return bool(st and st.get("leave_alone"))
 
+    def _present_after_capture(self):
+        """Bring the editor window to the front after a successful capture.
+
+        On GNOME Wayland a minimized or background window keeps isVisible()==True
+        and isMinimized()==False, so show()/showNormal() is a no-op and Mutter
+        leaves it minimized. Destroying and remapping the Wayland surface via
+        hide() -> showNormal() maps a fresh, unminimized, focused window on top.
+        """
+        was_left_alone = self._left_alone_for_capture()
+        self._pre_capture_state = None
+        self.quit_when_capture_cancelled_hidden = False
+        if (was_left_alone or (self._on_wayland() and not self.isActiveWindow())) and self.isVisible():
+            self.hide()
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, False)
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+
     def _restore_after_cancel(self):
         """Cancel (Esc / right-click): put the window back without changing focus."""
         st = getattr(self, "_pre_capture_state", None) or {"visible": True, "minimized": False, "active": True}
@@ -449,11 +467,13 @@ class MainWindow(QMainWindow):
         if (img is not None and not img.isNull() and mode == "fullscreen"
                 and getattr(self.engine, "last_backend", None) == "portal"):
             self._set_flatpak_portal_granted(True)
-        self.show()
-        self.raise_()
-        self.activateWindow()
         if img is not None and not img.isNull():
             self.add_capture(img, source=mode, action=action, copy=copy)
+            self._present_after_capture()
+        else:
+            self.show()
+            self.raise_()
+            self.activateWindow()
 
     def _sandboxed_permission_needed(self) -> bool:
         """True when the silent portal grab was refused (response code 2: the portal
@@ -519,9 +539,9 @@ class MainWindow(QMainWindow):
             self._region_overlay = None
             if not img.isNull():
                 self.add_capture(img, source="region", action=action, copy=copy)
-            self.showNormal()
-            self.raise_()
-            self.activateWindow()
+                self._present_after_capture()
+            else:
+                self._restore_after_cancel()
 
         def cancel():
             self._region_overlay = None

@@ -12,7 +12,7 @@ from .qt import (qt_exec, QBuffer, QByteArray, QEvent, QIODevice, QMimeData, QOb
                           QRectF, Qt, QTimer, pyqtSignal)
 from .qt import (QBrush, QColor, QImage, QKeySequence, QPainter, QPainterPath, QPen,
                          QPixmap, QUndoCommand, QUndoStack)
-from .qt import (QApplication, QGraphicsItem, QGraphicsPixmapItem, QGraphicsRectItem,
+from .qt import (QApplication, QGraphicsItem, QGraphicsPixmapItem, QGraphicsPathItem, QGraphicsRectItem,
                              QGraphicsScene, QGraphicsSimpleTextItem, QGraphicsView, QLineEdit,
                              QMenu, QStyleOptionGraphicsItem, QWidget)
 
@@ -178,9 +178,11 @@ class CanvasHandle(QGraphicsRectItem):
     """Drag handle on the drawing board border: expand or reduce the canvas."""
 
     def __init__(self, canvas: "CanvasScene", key: str):
-        super().__init__(-6, -6, 12, 12)
+        # 18x18 screen-px hit area (zoom-independent via ItemIgnoresTransformations)
+        super().__init__(-9, -9, 18, 18)
         self.canvas, self.key = canvas, key
         self.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIgnoresTransformations, True)
+        self.setAcceptHoverEvents(True)
         self.setBrush(QColor("#ffffff"))
         self.setPen(QPen(QColor("#3c4043"), 1.4))
         self.setZValue(1_000_000)
@@ -188,6 +190,31 @@ class CanvasHandle(QGraphicsRectItem):
         self.setToolTip("Drag outward to expand the canvas (transparent), inward to reduce it")
         self._start = None
         self._current = None
+        self._hovered = False
+
+    def paint(self, p: QPainter, option=None, widget=None):
+        p.save()
+        if self._hovered or self._start is not None:
+            p.setBrush(QColor("#1a73e8"))
+            p.setPen(QPen(QColor("#ffffff"), 1.6))
+            p.drawRect(QRectF(-7, -7, 14, 14))
+        else:
+            p.setBrush(QColor("#ffffff"))
+            p.setPen(QPen(QColor("#3c4043"), 1.4))
+            p.drawRect(QRectF(-6, -6, 12, 12))
+        p.restore()
+
+    def hoverEnterEvent(self, e):
+        self._hovered = True
+        self.update()
+        self.canvas.set_hovered_canvas_edge(self.key)
+        super().hoverEnterEvent(e)
+
+    def hoverLeaveEvent(self, e):
+        self._hovered = False
+        self.update()
+        self.canvas.set_hovered_canvas_edge(None)
+        super().hoverLeaveEvent(e)
 
     def begin_drag(self):
         self._start = QRectF(self.canvas.doc_rect())
@@ -573,6 +600,16 @@ class CanvasScene(QGraphicsScene):
         self.preview_label.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIgnoresTransformations, True)
         self.preview_label.hide()
         self.addItem(self.preview_label)
+        self._hovered_edge: str | None = None
+        self._dragging_canvas_handle: CanvasHandle | None = None
+        self._edge_highlight = QGraphicsPathItem()
+        ep = QPen(QColor("#1a73e8"), 3.0)
+        ep.setCosmetic(True)
+        self._edge_highlight.setPen(ep)
+        self._edge_highlight.setBrush(QBrush(Qt.BrushStyle.NoBrush))
+        self._edge_highlight.setZValue(999_500)
+        self._edge_highlight.hide()
+        self.addItem(self._edge_highlight)
         self.handles = {k: CanvasHandle(self, k) for k in ("tl", "t", "tr", "r", "br", "b", "bl", "l")}
         for h in self.handles.values():
             self.addItem(h)
@@ -620,15 +657,66 @@ class CanvasScene(QGraphicsScene):
         self.bg_item.setRect(d)
         for k, pt in rect_handle_points(d).items():
             self.handles[k].setPos(pt)
+        if self.crop_overlay is not None:
+            self.crop_overlay.set_scene_rect(d)
+        self.set_hovered_canvas_edge(None)
         m = max(400.0, max(d.width(), d.height()) * 0.5)
         self.setSceneRect(d.adjusted(-m, -m, m, m))
         for it in self.annotation_items():
             it.update()
 
+    def canvas_edge_at(self, pos: QPointF) -> str | None:
+        """Return the canvas border handle key ('tl','t','tr','r','br','b','bl','l')
+        when *pos* is within ~10 screen pixels of the canvas edge/corner (zoom-independent)."""
+        if self.tool != "select":
+            return None
+        d = self.doc_rect()
+        scale = 1.0
+        if self.views():
+            scale = max(0.05, self.views()[0].transform().m11())
+        tol = 10.0 / scale
+        ctol = tol * 1.25
+        # Check corners first
+        for key, pt in (("tl", d.topLeft()), ("tr", d.topRight()),
+                        ("bl", d.bottomLeft()), ("br", d.bottomRight())):
+            if abs(pos.x() - pt.x()) <= ctol and abs(pos.y() - pt.y()) <= ctol:
+                return key
+        # Check edges
+        if abs(pos.x() - d.left()) <= tol and (d.top() - tol) <= pos.y() <= (d.bottom() + tol):
+            return "l"
+        if abs(pos.x() - d.right()) <= tol and (d.top() - tol) <= pos.y() <= (d.bottom() + tol):
+            return "r"
+        if abs(pos.y() - d.top()) <= tol and (d.left() - tol) <= pos.x() <= (d.right() + tol):
+            return "t"
+        if abs(pos.y() - d.bottom()) <= tol and (d.left() - tol) <= pos.x() <= (d.right() + tol):
+            return "b"
+        return None
+
+    def set_hovered_canvas_edge(self, key: str | None) -> None:
+        if key == self._hovered_edge:
+            return
+        self._hovered_edge = key
+        if not key or self.tool != "select":
+            self._edge_highlight.hide()
+            return
+        d = self.doc_rect()
+        path = QPainterPath()
+        if "l" in key:
+            path.moveTo(d.topLeft()); path.lineTo(d.bottomLeft())
+        if "r" in key:
+            path.moveTo(d.topRight()); path.lineTo(d.bottomRight())
+        if "t" in key:
+            path.moveTo(d.topLeft()); path.lineTo(d.topRight())
+        if "b" in key:
+            path.moveTo(d.bottomLeft()); path.lineTo(d.bottomRight())
+        self._edge_highlight.setPath(path)
+        self._edge_highlight.show()
+
     def snapshot(self) -> dict:
         return {"image": QImage(self.base_image), "items": self.elements(), "step": self.step_counter}
 
     def restore(self, state: dict):
+        self.clear_marquee()
         self.clearSelection()
         for it in self.annotation_items():
             self.removeItem(it)
@@ -735,6 +823,27 @@ class CanvasScene(QGraphicsScene):
         if self.marquee is not None:
             self.removeItem(self.marquee)
             self.marquee = None
+            self.selectionChanged.emit()
+
+    def clear_marquee_area(self) -> bool:
+        """Clear the pixels inside the active selection marquee on the base image."""
+        if self.marquee is None:
+            return False
+        r = self.marquee.scene_rect().toAlignedRect().intersected(self.doc_rect().toRect())
+        if r.isEmpty():
+            self.clear_marquee()
+            return False
+        before = self.snapshot()
+        img = effects.to_argb(self.base_image)
+        p = QPainter(img)
+        p.setCompositionMode(QPainter.CompositionMode.CompositionMode_Clear)
+        p.fillRect(r, Qt.GlobalColor.transparent)
+        p.end()
+        after = {"image": img, "items": before["items"], "step": before["step"]}
+        self.clear_marquee()
+        self.undo_stack.push(SnapshotCommand(self, before, after, "Clear Selection"))
+        self.status_message.emit(f"Cleared selection ({r.width()} x {r.height()})")
+        return True
 
     def copy_marquee_to_clipboard(self) -> bool:
         if self.marquee is None:
@@ -825,7 +934,7 @@ class CanvasScene(QGraphicsScene):
             it = self.item_by_uid(u)
             if it is not None:
                 it.setSelected(True)
-        if uids:
+        if uids and self.tool != "select":
             self.item_activated.emit(uids[-1])
         self.status_message.emit(f"Pasted {len(uids)} floating element{'s' if len(uids) != 1 else ''}")
         return uids
@@ -839,6 +948,7 @@ class CanvasScene(QGraphicsScene):
         if img is None:
             return None
         it = ImageItem(img)
+        it.pasted = True
         if pos is None:
             if self.marquee is not None:
                 pos = self.marquee.scene_rect().topLeft() + QPointF(16, 16)
@@ -1020,7 +1130,11 @@ class CanvasScene(QGraphicsScene):
             self.undo_stack.push(RemoveItemsCommand(self, dicts, "Delete"))
 
     def delete_selected(self):
-        self.delete_items(self.selected_annotations())
+        sel = self.selected_annotations()
+        if sel:
+            self.delete_items(sel)
+        elif self.marquee is not None:
+            self.clear_marquee_area()
 
     def update_items(self, items, _label="Edit", **props):
         changes = []
@@ -1366,6 +1480,14 @@ class CanvasScene(QGraphicsScene):
             if self._handle_at(pos) is not None:
                 return super().mousePressEvent(e)
             ann = self._annotation_at(pos)
+            if ann is None:
+                edge = self.canvas_edge_at(pos)
+                if edge is not None:
+                    self._dragging_canvas_handle = self.handles[edge]
+                    self._dragging_canvas_handle.begin_drag()
+                    self.set_hovered_canvas_edge(edge)
+                    e.accept()
+                    return
             if ann is not None:
                 # v3.2: single-click only selects / moves; double-click edits text
                 super().mousePressEvent(e)
@@ -1516,6 +1638,10 @@ class CanvasScene(QGraphicsScene):
         self._refresh_base()
 
     def mouseMoveEvent(self, e):
+        if self._dragging_canvas_handle is not None:
+            self._dragging_canvas_handle.drag_to(e.scenePos())
+            e.accept()
+            return
         if self.tool == "draw" and self._raster_before is not None:
             self._flat_points.append(e.scenePos())
             self._preview_flat_draw()
@@ -1569,6 +1695,13 @@ class CanvasScene(QGraphicsScene):
         self.item_activated.emit(uid)
 
     def mouseReleaseEvent(self, e):
+        if self._dragging_canvas_handle is not None:
+            h = self._dragging_canvas_handle
+            self._dragging_canvas_handle = None
+            h.finish()
+            self.set_hovered_canvas_edge(None)
+            e.accept()
+            return
         if self.tool == "draw" and self._raster_before is not None:
             before, self._raster_before = self._raster_before, None
             self._flat_points = []
@@ -1680,12 +1813,14 @@ class CanvasScene(QGraphicsScene):
             return
         if k in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
             self.delete_selected()
+            e.accept()
             return
         step = 10 if e.modifiers() & Qt.KeyboardModifier.ShiftModifier else 1
         moves = {Qt.Key.Key_Left: (-step, 0), Qt.Key.Key_Right: (step, 0),
                  Qt.Key.Key_Up: (0, -step), Qt.Key.Key_Down: (0, step)}
         if k in moves and self.selected_annotations():
             self.move_items(self.selected_annotations(), *moves[k])
+            e.accept()
             return
         super().keyPressEvent(e)
 
@@ -1777,6 +1912,38 @@ class CanvasView(QGraphicsView):
             self.zoom_by(1.15 if e.angleDelta().y() > 0 else 1 / 1.15)
             return
         super().wheelEvent(e)
+
+    def keyPressEvent(self, e):
+        sc = self.scene()
+        if sc is not None and self._inline_editor is None:
+            k = e.key()
+            if k in (Qt.Key.Key_Left, Qt.Key.Key_Right, Qt.Key.Key_Up, Qt.Key.Key_Down):
+                sel = sc.selected_annotations()
+                if sel:
+                    step = 10 if (e.modifiers() & Qt.KeyboardModifier.ShiftModifier) else 1
+                    dx, dy = {
+                        Qt.Key.Key_Left: (-step, 0), Qt.Key.Key_Right: (step, 0),
+                        Qt.Key.Key_Up: (0, -step), Qt.Key.Key_Down: (0, step),
+                    }[k]
+                    sc.move_items(sel, dx, dy)
+                    e.accept()
+                    return
+        super().keyPressEvent(e)
+
+    def mouseMoveEvent(self, e):
+        sc = self.scene()
+        if sc is not None and sc.tool == "select" and not (e.buttons() & Qt.MouseButton.LeftButton):
+            pos = self.mapToScene(e.position().toPoint() if hasattr(e, "position") else e.pos())
+            if sc._annotation_at(pos) is None and (sc.marquee is None or not sc.marquee.contains_scene(pos)):
+                edge = sc.canvas_edge_at(pos)
+                sc.set_hovered_canvas_edge(edge)
+                if edge is not None:
+                    self.viewport().setCursor(HANDLE_CURSORS[edge])
+                else:
+                    self.viewport().setCursor(Qt.CursorShape.ArrowCursor)
+            else:
+                sc.set_hovered_canvas_edge(None)
+        super().mouseMoveEvent(e)
 
     def setScene(self, scene):
         old = self.scene()

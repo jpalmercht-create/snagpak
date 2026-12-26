@@ -215,6 +215,7 @@ class AnnotationItem(QGraphicsItem):
                       | QGraphicsItem.GraphicsItemFlag.ItemSendsGeometryChanges)
         self.setAcceptHoverEvents(True)
         self._active_handle: str | None = None
+        self._hovered_handle: str | None = None
 
     # ---- geometry API (overridden) -------------------------------------
     def geometry(self) -> dict:
@@ -380,16 +381,37 @@ class AnnotationItem(QGraphicsItem):
         p.setPen(QPen(SELECTION_BLUE, 0))
         p.setBrush(QColor("white"))
         for key, pt in self.handles().items():
+            is_hot = (key == self._hovered_handle or key == self._active_handle)
             if key in ("c1", "c2", "tail"):
                 p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-                p.setPen(QPen(CURVE_HANDLE_ORANGE, 0))
-                p.setBrush(QColor("#fff3e0"))
-                p.drawEllipse(QRectF(pt.x() - hs * 0.65, pt.y() - hs * 0.65, hs * 1.3, hs * 1.3))
+                r = hs * (0.85 if is_hot else 0.65)
+                if is_hot:
+                    p.setPen(QPen(QColor("white"), 0))
+                    p.setBrush(CURVE_HANDLE_ORANGE)
+                    p.drawEllipse(QRectF(pt.x() - r, pt.y() - r, r * 2, r * 2))
+                    p.setPen(QPen(CURVE_HANDLE_ORANGE, 0))
+                    p.setBrush(Qt.BrushStyle.NoBrush)
+                    p.drawEllipse(QRectF(pt.x() - r * 1.25, pt.y() - r * 1.25, r * 2.5, r * 2.5))
+                else:
+                    p.setPen(QPen(CURVE_HANDLE_ORANGE, 0))
+                    p.setBrush(QColor("#fff3e0"))
+                    p.drawEllipse(QRectF(pt.x() - r, pt.y() - r, r * 2, r * 2))
                 p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
                 p.setPen(QPen(SELECTION_BLUE, 0))
                 p.setBrush(QColor("white"))
             else:
-                p.drawRect(QRectF(pt.x() - hs / 2, pt.y() - hs / 2, hs, hs))
+                if is_hot:
+                    h2 = hs * 1.35
+                    p.setPen(QPen(QColor("white"), 0))
+                    p.setBrush(SELECTION_BLUE)
+                    p.drawRect(QRectF(pt.x() - h2 / 2, pt.y() - h2 / 2, h2, h2))
+                    p.setPen(QPen(SELECTION_BLUE, 0))
+                    p.setBrush(Qt.BrushStyle.NoBrush)
+                    h3 = h2 + hs * 0.35
+                    p.drawRect(QRectF(pt.x() - h3 / 2, pt.y() - h3 / 2, h3, h3))
+                    p.setBrush(QColor("white"))
+                else:
+                    p.drawRect(QRectF(pt.x() - hs / 2, pt.y() - hs / 2, hs, hs))
         p.restore()
 
     # ---- interaction ----------------------------------------------------
@@ -427,12 +449,20 @@ class AnnotationItem(QGraphicsItem):
         super().mouseReleaseEvent(e)
 
     def hoverEnterEvent(self, e):
+        key = self.handle_at(e.pos())
+        if key != self._hovered_handle:
+            self._hovered_handle = key
+            self.update()
+        self.setCursor(HANDLE_CURSORS[key] if key else _C.SizeAllCursor)
         sc = self.scene()
         if sc is not None and hasattr(sc, "on_item_hover_enter"):
             sc.on_item_hover_enter(self)
         super().hoverEnterEvent(e)
 
     def hoverLeaveEvent(self, e):
+        if self._hovered_handle is not None:
+            self._hovered_handle = None
+            self.update()
         sc = self.scene()
         if sc is not None and hasattr(sc, "on_item_hover_leave"):
             sc.on_item_hover_leave(self)
@@ -440,6 +470,9 @@ class AnnotationItem(QGraphicsItem):
 
     def hoverMoveEvent(self, e):
         key = self.handle_at(e.pos())
+        if key != self._hovered_handle:
+            self._hovered_handle = key
+            self.update()
         self.setCursor(HANDLE_CURSORS[key] if key else _C.SizeAllCursor)
         super().hoverMoveEvent(e)
 
@@ -1512,6 +1545,7 @@ class ImageItem(RectItem):
         self.tint_color: str | None = None
         self.stamp_id: str | None = None
         self.lock_aspect = False
+        self.pasted = False
         self._tint_cache: tuple[str, QImage] | None = None
 
     # ---- v3.4 image properties -----------------------------------------
@@ -1538,6 +1572,8 @@ class ImageItem(RectItem):
         d["opacity_pct"] = int(round(self.opacity_value * 100))
         d["stamp_id"] = self.stamp_id
         d["lock_aspect"] = bool(self.lock_aspect)
+        if self.pasted:
+            d["pasted"] = True
         return d
 
     def set_geometry(self, d):
@@ -1558,6 +1594,8 @@ class ImageItem(RectItem):
             self.stamp_id = d["stamp_id"]
         if "lock_aspect" in d:
             self.lock_aspect = bool(d["lock_aspect"])
+        if "pasted" in d:
+            self.pasted = bool(d["pasted"])
 
     def move_handle(self, key, p, shift=False):
         old = QRectF(self.rect)
