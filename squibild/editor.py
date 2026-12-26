@@ -866,6 +866,14 @@ def _toggle_btn(text: str, checked: bool = False) -> QPushButton:
     return b
 
 
+def empty_editor_hint(settings=None) -> str:
+    """5.0.6: hint under the faded squirrel when no image is open, naming the capture shortcut."""
+    sc = (getattr(settings, "capture_shortcut", "") or "Print").strip()
+    if sc.lower() in ("print", "printscreen", "print screen"):
+        sc = "Print Screen"
+    return f"Press {sc} to capture, or open an image"
+
+
 class EditorWidget(QWidget):
     """Annotation editor surface with Draw (Float/Flat), Erase, Cut Out (H/V),
     Fill, hover edit popup, simultaneous inline text editing and retained settings."""
@@ -916,6 +924,7 @@ class EditorWidget(QWidget):
         lay.addWidget(self.context_frame)
         self.view = CanvasView()
         lay.addWidget(self.view, 1)
+        self.view.empty_state.set_hint(empty_editor_hint(settings))
         self.tray = CaptureTray()
         lay.addWidget(self.tray)
         self._build_ribbon()

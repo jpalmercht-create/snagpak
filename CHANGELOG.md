@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- **Squibild squirrel logo in the app**: a compact brand header with the teal squirrel logo and a bold **Squibild** wordmark now sits at the very top of the Library sidebar, above the Back to Editor button.
+- **Empty Editor state**: when no image is open, the Editor shows a centered, faded squirrel logo with the hint "Press Print Screen to capture, or open an image" (it names your configured capture shortcut if you changed it). The hint disappears as soon as an image is opened and never intercepts clicks or drag-and-drop.
 - **Back to Editor button in the Library sidebar**: a prominent **Back to Editor** button (with the Editor icon) now sits at the top of the Library sidebar, so switching back to the Editor is always one click away, including while a folder is open. The View > Editor menu item is unchanged. If no image is open in the Editor, the button still switches to the Editor and loads the most recent capture, or shows the Editor's empty state when the Library is empty.
 
 ### Fixed

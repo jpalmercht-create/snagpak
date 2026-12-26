@@ -32,7 +32,8 @@ def test_back_to_editor_button_is_at_top_of_library_sidebar(qapp, data_dir):
         assert btn.text() == "Back to Editor"
         assert not btn.icon().isNull()
         lay = w.sidebar_panel.layout()
-        assert lay.indexOf(btn) == 0                      # top of the sidebar
+        assert lay.indexOf(w.sidebar_panel.brand_header) == 0   # brand header at the very top
+        assert lay.indexOf(btn) == 1                      # directly below the brand header
         assert btn.geometry().bottom() <= w.sidebar_panel.tree.geometry().top()
         # Still visible after opening a folder from the sidebar
         fid = lib.create_folder("Shots")

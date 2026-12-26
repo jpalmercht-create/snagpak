@@ -14,7 +14,7 @@ from .qt import (QBrush, QColor, QImage, QKeySequence, QPainter, QPainterPath, Q
                          QPixmap, QUndoCommand, QUndoStack)
 from .qt import (QApplication, QGraphicsItem, QGraphicsPixmapItem, QGraphicsPathItem, QGraphicsRectItem,
                              QFrame, QGraphicsScene, QGraphicsSimpleTextItem, QGraphicsTextItem, QGraphicsView, QHBoxLayout, QLineEdit, QToolButton,
-                             QMenu, QMessageBox, QStyleOptionGraphicsItem, QWidget)
+                             QLabel, QMenu, QMessageBox, QStyleOptionGraphicsItem, QVBoxLayout, QWidget)
 
 from . import effects
 from .hover_box import HoverEditPopup
@@ -2791,6 +2791,69 @@ class ZoomOverlayWidget(QFrame):
         self.zoom_edit.setText(f"{self._view.zoom() * 100:.0f}%")
 
 
+class EmptyEditorState(QWidget):
+    """5.0.6: faded squirrel logo + hint shown over the canvas area while no image is open.
+
+    Mouse-transparent, so clicks and drag-and-drop reach the view underneath unchanged."""
+
+    LOGO_SIZE = 180          # logical px
+    LOGO_OPACITY = 0.30
+    DEFAULT_HINT = "Press Print Screen to capture, or open an image"
+
+    def __init__(self, parent=None, hint: str | None = None):
+        super().__init__(parent)
+        self.setObjectName("EmptyEditorState")
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setAcceptDrops(False)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(12, 12, 12, 12)
+        lay.setSpacing(14)
+        lay.addStretch(1)
+        self.logo_label = QLabel()
+        self.logo_label.setObjectName("EmptyEditorLogo")
+        self.logo_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.logo_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.logo_label.setStyleSheet("background: transparent;")
+        self._dpr = 0.0
+        self._refresh_logo()
+        lay.addWidget(self.logo_label, 0, Qt.AlignmentFlag.AlignHCenter)
+        self.hint_label = QLabel(hint or self.DEFAULT_HINT)
+        self.hint_label.setObjectName("EmptyEditorHint")
+        self.hint_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.hint_label.setWordWrap(True)
+        self.hint_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.hint_label.setStyleSheet(
+            "QLabel#EmptyEditorHint { background: transparent; color: #5f6b7a;"
+            " font-size: 12pt; }")
+        lay.addWidget(self.hint_label)
+        lay.addStretch(1)
+
+    def _refresh_logo(self) -> None:
+        from .icons import app_logo_pixmap
+        dpr = float(self.devicePixelRatioF() or 1.0)
+        if dpr == self._dpr:
+            return
+        self._dpr = dpr
+        src = app_logo_pixmap(int(round(self.LOGO_SIZE * dpr)))
+        pm = QPixmap(src.size())
+        pm.fill(Qt.GlobalColor.transparent)
+        p = QPainter(pm)
+        p.setOpacity(self.LOGO_OPACITY)
+        p.drawPixmap(0, 0, src)
+        p.end()
+        pm.setDevicePixelRatio(dpr)
+        self.logo_label.setPixmap(pm)
+
+    def set_hint(self, text: str) -> None:
+        self.hint_label.setText(text or self.DEFAULT_HINT)
+
+    def paintEvent(self, e):   # re-check DPR (e.g. moved to another screen)
+        self._refresh_logo()
+        super().paintEvent(e)
+
+
 class CanvasView(QGraphicsView):
     zoom_changed = pyqtSignal(float)
 
@@ -2839,6 +2902,9 @@ class CanvasView(QGraphicsView):
         self.zoom_changed.connect(self.zoom_overlay.set_zoom_value)
         self.zoom_overlay.show()
         self._position_zoom_overlay()
+        # 5.0.6: empty-state brand hint (visible only while no image is open)
+        self.empty_state = EmptyEditorState(self.viewport())
+        self._sync_empty_state()
         if scene is not None:
             self.setScene(scene)
 
@@ -2860,6 +2926,18 @@ class CanvasView(QGraphicsView):
     def resizeEvent(self, e):
         super().resizeEvent(e)
         self._position_zoom_overlay()
+        self._sync_empty_state()
+
+    def _sync_empty_state(self) -> None:
+        es = getattr(self, "empty_state", None)
+        if es is None:
+            return
+        es.setGeometry(self.viewport().rect())
+        if self.scene() is None:
+            es.show()
+            es.raise_()
+        else:
+            es.hide()
 
     def showEvent(self, e):
         super().showEvent(e)
@@ -3021,6 +3099,7 @@ class CanvasView(QGraphicsView):
         self._finish_inline_edit(commit=False)
         super().setScene(scene)
         self.hover_popup.set_scene(scene)
+        self._sync_empty_state()
         if scene is not None:
             scene.tool_changed.connect(self._on_tool)
             scene.item_hovered.connect(self._on_item_hovered)

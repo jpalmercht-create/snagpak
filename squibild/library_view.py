@@ -11,7 +11,9 @@ from .qt import (QAbstractItemView, QComboBox, QFileDialog, QFormLayout, QHBoxLa
                              QMenu, QMessageBox, QPushButton, QSplitter, QTreeWidget, QTreeWidgetItem,
                              QVBoxLayout, QWidget)
 
-from .icons import icon
+from .icons import app_logo_pixmap, icon
+
+BRAND_LOGO_SIZE = 44   # logical px, 5.0.6 sidebar brand header
 
 MIME = "application/x-snagpak-capture-ids"
 ROLE = Qt.ItemDataRole.UserRole
@@ -89,6 +91,28 @@ class LibrarySidebarPanel(QWidget):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(6, 6, 4, 6)
         lay.setSpacing(6)
+
+        # 5.0.6: compact brand header (squirrel logo + wordmark) at the very top of the sidebar
+        brand = QWidget()
+        brand.setObjectName("SidebarBrand")
+        bl = QHBoxLayout(brand)
+        bl.setContentsMargins(4, 0, 2, 0)
+        bl.setSpacing(8)
+        self.brand_logo = QLabel()
+        self.brand_logo.setObjectName("SidebarBrandLogo")
+        dpr = float(self.devicePixelRatioF() or 1.0)
+        pm = app_logo_pixmap(int(round(BRAND_LOGO_SIZE * dpr)))
+        pm.setDevicePixelRatio(dpr)
+        self.brand_logo.setPixmap(pm)
+        self.brand_logo.setFixedSize(BRAND_LOGO_SIZE, BRAND_LOGO_SIZE)
+        self.brand_logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.brand_name = QLabel("Squibild")
+        self.brand_name.setObjectName("SidebarBrandName")
+        bl.addWidget(self.brand_logo)
+        bl.addWidget(self.brand_name)
+        bl.addStretch(1)
+        self.brand_header = brand
+        lay.addWidget(brand)
 
         # 5.0.6: prominent, always-visible way back to the Editor (also in View > Editor)
         self.back_to_editor_btn = QPushButton(icon("editor"), "Back to Editor")

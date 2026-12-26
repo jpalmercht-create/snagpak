@@ -44,6 +44,7 @@ QListWidget#LibraryGrid::item:selected { background: #d2e3fc; color: #202124; bo
 QTreeWidget#LibrarySidebar { background: #f5f7fa; border: 1px solid #d0d7de; }
 QLabel#LibraryHeading { font-size: 12pt; }
 QLabel#SidebarTitle { font-size: 10.5pt; color: #1f3b57; padding: 2px 2px; }
+QLabel#SidebarBrandName { font-size: 15pt; font-weight: 700; color: #0f6f71; }
 QLabel#InspectorPreview { background: #2b2f33; border-radius: 6px; color: #bbb; }
 """
 
