@@ -14,6 +14,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- **Expand (+100 px) ignored the anchor**: Expand always added 100 px on all four sides, so choosing an anchor such as top-right appeared to do nothing. Expand now keeps the image pinned to the selected anchor. It still grows the canvas by 200 px in width and height, but puts the padding on the opposite sides: top-right adds 200 px on the left and 200 px on the bottom, center adds 100 px on each side, top-center adds 100 px left, 100 px right and 200 px bottom, and so on.
+- **Anchor choice reset to center**: after Expand or Apply, the Edit Canvas anchor jumped back to center. The selected anchor is now kept.
+- **No feedback when choosing an anchor**: clicking an anchor now briefly (about 1.5 s) shows a dashed outline of the expanded canvas, arrows pointing toward the sides that will grow, and a marker on the anchor point. The status bar also says, for example, "Anchor: top-right. Expand and Custom Size will grow the canvas away from this corner". Custom Size Apply still uses the anchor. When padding values are entered, they are applied exactly as typed, and the hint says so.
 - **Cut Out with gap ignored the edge style**: with **With gap** selected, Cut Out always left a straight-edged gap, even when Saw Tooth, Wave Edge, Torn Paper, or Blurred Edges was chosen. Both edges of the gap now follow the selected edge style, matching the No gap look. The two edges use the same profile offset by the gap width, so the gap keeps a consistent width. With Blurred Edges, both edges facing the gap are softened.
 
 ## [5.0.5] - 2026-12-26

@@ -874,6 +874,11 @@ def empty_editor_hint(settings=None) -> str:
     return f"Press {sc} to capture, or open an image"
 
 
+ANCHOR_NAMES = ("top-left", "top-center", "top-right",
+                "middle-left", "center", "middle-right",
+                "bottom-left", "bottom-center", "bottom-right")
+
+
 class EditorWidget(QWidget):
     """Annotation editor surface with Draw (Float/Flat), Erase, Cut Out (H/V),
     Fill, hover edit popup, simultaneous inline text editing and retained settings."""
@@ -1868,6 +1873,7 @@ class EditorWidget(QWidget):
                 self.canvas_edit_anchor.addButton(rb, r * 3 + c)
                 ag.addWidget(rb, r, c, Qt.AlignmentFlag.AlignCenter)
         self.canvas_edit_anchor.button(4).setChecked(True)
+        self.canvas_edit_anchor.idClicked.connect(self._on_canvas_anchor_clicked)
         el.addWidget(anchor)
         el.addSpacing(6)
         el.addWidget(QLabel("Fill"))
@@ -1988,7 +1994,7 @@ class EditorWidget(QWidget):
             self.canvas_edit_h.setValue(self._canvas_edit_h0)
             for sp in self.canvas_edit_pads.values():
                 sp.setValue(0)
-            self.canvas_edit_anchor.button(4).setChecked(True)
+            # 5.0.6: keep the chosen anchor across Expand / Apply (it used to snap back to center)
             self._canvas_edit_fill = QColor(0, 0, 0, 0)
             self.canvas_edit_fill_combo.setCurrentIndex(0)
         finally:
@@ -2019,6 +2025,25 @@ class EditorWidget(QWidget):
     def canvas_edit_uses_padding(self) -> bool:
         return any(s.value() for s in self.canvas_edit_pads.values())
 
+    def _on_canvas_anchor_clicked(self, idx: int):
+        """5.0.6: brief preview of where the image will sit after Expand, plus a status hint."""
+        if self.scene is None:
+            return
+        idx = max(0, int(idx))
+        pads = self.expand_pads_for_anchor(100)
+        self.view.show_anchor_preview(pads, idx, 1500)
+        name = ANCHOR_NAMES[idx]
+        if idx == 4:
+            where = "evenly on all sides"
+        elif idx in (0, 2, 6, 8):
+            where = "away from this corner"
+        else:
+            where = "away from this edge"
+        msg = f"Anchor: {name}. Expand and Custom Size will grow the canvas {where}"
+        if self.canvas_edit_uses_padding():
+            msg += " (padding values are applied exactly as entered)"
+        self.status.emit(msg)
+
     def canvas_edit_anchor_point(self) -> tuple[float, float]:
         i = max(0, self.canvas_edit_anchor.checkedId())
         return ((i % 3) / 2.0, (i // 3) / 2.0)
@@ -2031,6 +2056,15 @@ class EditorWidget(QWidget):
             self.view.fit()
             self._sync_canvas_edit_controls()
 
+    def expand_pads_for_anchor(self, amount: int = 100) -> tuple[int, int, int, int]:
+        """5.0.6: (left, top, right, bottom) padding for Expand, keeping the image pinned to the
+        anchor. Total growth is 2 * amount in each dimension (same as the old even padding)."""
+        ax, ay = self.canvas_edit_anchor_point()
+        total = 2 * int(amount)
+        left = int(round(total * ax))
+        top = int(round(total * ay))
+        return left, top, total - left, total - top
+
     def expand_canvas_preset(self, amount: int = 100):
         sc = self.scene
         if sc is None:
@@ -2039,9 +2073,13 @@ class EditorWidget(QWidget):
             amount = 100
         amount = int(amount)
         fill = QColor(self._canvas_edit_fill)
-        sc.pad_canvas(amount, amount, amount, amount, fill)
+        left, top, right, bottom = self.expand_pads_for_anchor(amount)
+        self.view.clear_anchor_preview()
+        sc.pad_canvas(left, top, right, bottom, fill)
         self.view.fit()
-        self.status.emit(f"Expanded canvas to {sc.base_image.width()} x {sc.base_image.height()}")
+        name = ANCHOR_NAMES[max(0, self.canvas_edit_anchor.checkedId())]
+        self.status.emit(f"Expanded canvas to {sc.base_image.width()} x {sc.base_image.height()} "
+                         f"(anchor: {name}; added L {left}, T {top}, R {right}, B {bottom})")
         self._sync_canvas_edit_controls()
 
     def apply_canvas_edit(self):

@@ -2957,11 +2957,95 @@ class CanvasView(QGraphicsView):
             sc.pixmap_item.setTransformationMode(mode)
         self.zoom_changed.emit(z)
 
+    # ---- 5.0.6: anchor preview (Edit Canvas anchor feedback)
+    def show_anchor_preview(self, pads: tuple[int, int, int, int], anchor_index: int,
+                            duration_ms: int = 1500) -> None:
+        """Flash a dashed outline of the hypothetical expanded canvas (pads = left, top, right,
+        bottom) plus arrows showing which way the canvas grows, for *duration_ms*."""
+        if self.scene() is None:
+            return
+        self._anchor_preview = (tuple(int(v) for v in pads), int(anchor_index))
+        t = getattr(self, "_anchor_preview_timer", None)
+        if t is None:
+            t = QTimer(self)
+            t.setSingleShot(True)
+            t.timeout.connect(self.clear_anchor_preview)
+            self._anchor_preview_timer = t
+        t.start(int(duration_ms))
+        self.viewport().update()
+
+    def clear_anchor_preview(self) -> None:
+        self._anchor_preview = None
+        t = getattr(self, "_anchor_preview_timer", None)
+        if t is not None:
+            t.stop()
+        self.viewport().update()
+
+    def anchor_preview_active(self) -> bool:
+        return getattr(self, "_anchor_preview", None) is not None
+
+    def _draw_anchor_preview(self, painter: QPainter, sc) -> None:
+        prev = getattr(self, "_anchor_preview", None)
+        if prev is None:
+            return
+        (left, top, right, bottom), idx = prev
+        doc = sc.doc_rect()
+        if doc.isEmpty():
+            return
+        hyp = QRectF(doc.left() - left, doc.top() - top,
+                     doc.width() + left + right, doc.height() + top + bottom)
+        z = max(0.01, self.zoom())
+        painter.save()
+        accent = QColor("#ff8f00")
+        pen = QPen(accent, 2.0, Qt.PenStyle.DashLine)
+        pen.setCosmetic(True)
+        painter.setPen(pen)
+        painter.setBrush(QBrush(Qt.BrushStyle.NoBrush))
+        painter.drawRect(hyp)
+        # Arrows inside the current image, pointing toward each side that grows
+        m = 14.0 / z            # margin from the edge
+        ln = 34.0 / z           # arrow length
+        hd = 9.0 / z            # arrow head
+        apen = QPen(accent, 3.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+        apen.setCosmetic(True)
+        painter.setPen(apen)
+        cx, cy = doc.center().x(), doc.center().y()
+
+        def arrow(x1, y1, x2, y2):
+            painter.drawLine(QPointF(x1, y1), QPointF(x2, y2))
+            import math as _m
+            a = _m.atan2(y2 - y1, x2 - x1)
+            for da in (2.6, -2.6):
+                painter.drawLine(QPointF(x2, y2),
+                                 QPointF(x2 + hd * _m.cos(a + da), y2 + hd * _m.sin(a + da)))
+
+        if left > 0:
+            arrow(doc.left() + m + ln, cy, doc.left() + m, cy)
+        if right > 0:
+            arrow(doc.right() - m - ln, cy, doc.right() - m, cy)
+        if top > 0:
+            arrow(cx, doc.top() + m + ln, cx, doc.top() + m)
+        if bottom > 0:
+            arrow(cx, doc.bottom() - m - ln, cx, doc.bottom() - m)
+        # Pin marker at the anchor point
+        col, row = idx % 3, idx // 3
+        px = doc.left() + doc.width() * col / 2.0
+        py = doc.top() + doc.height() * row / 2.0
+        inset = 8.0 / z
+        px = min(max(px, doc.left() + inset), doc.right() - inset)
+        py = min(max(py, doc.top() + inset), doc.bottom() - inset)
+        painter.setPen(QPen(QColor("#ffffff"), 2.0))
+        painter.setBrush(QBrush(accent))
+        rr = 6.0 / z
+        painter.drawEllipse(QPointF(px, py), rr, rr)
+        painter.restore()
+
     def drawForeground(self, painter: QPainter, rect: QRectF):
         super().drawForeground(painter, rect)
         sc = self.scene()
         if sc is None:
             return
+        self._draw_anchor_preview(painter, sc)
         # G8: Clear, visible canvas perimeter border so out-of-canvas regions read clearly
         doc = sc.doc_rect()
         if not doc.isEmpty():
