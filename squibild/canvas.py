@@ -229,7 +229,11 @@ class CanvasHandle(QGraphicsRectItem):
 
     def finish(self):
         self.canvas.hide_resize_preview()
-        r, self._start = self._current, None
+        r = self._current
+        self._start = None
+        self._current = None
+        self._hovered = False
+        self.update()
         if r is not None and r.toRect() != self.canvas.doc_rect().toRect():
             self.canvas.set_canvas_rect(r.toRect(), text="Resize Canvas")
 
@@ -663,11 +667,21 @@ class CanvasScene(QGraphicsScene):
             self.handles[k].setPos(pt)
         if self.crop_overlay is not None:
             self.crop_overlay.set_scene_rect(d)
+        self.hide_resize_preview()
         self.set_hovered_canvas_edge(None)
+        self._dragging_canvas_handle = None
+        for h in self.handles.values():
+            h._start = None
+            h._current = None
+            h._hovered = False
+            h.update()
         m = max(400.0, max(d.width(), d.height()) * 0.5)
         self.setSceneRect(d.adjusted(-m, -m, m, m))
         for it in self.annotation_items():
             it.update()
+        self.update()
+        for v in self.views():
+            v.viewport().update()
 
     def canvas_edge_at(self, pos: QPointF) -> str | None:
         """Return the canvas border handle key ('tl','t','tr','r','br','b','bl','l')
@@ -760,7 +774,10 @@ class CanvasScene(QGraphicsScene):
         self._refresh_base()
 
     def restore(self, state: dict):
+        self.hide_resize_preview()
         self.clear_marquee()
+        self._marquee_start = None
+        self._dragging_canvas_handle = None
         self.clearSelection()
         for it in self.annotation_items():
             self.removeItem(it)
@@ -1531,7 +1548,9 @@ class CanvasScene(QGraphicsScene):
 
     def hide_resize_preview(self):
         self.preview.hide()
+        self.preview.setRect(QRectF())
         self.preview_label.hide()
+        self.preview_label.setText("")
 
     # ---------------------------------------------------------- tools
     def set_tool(self, tool: str, keep_selection: bool = False):
@@ -1586,8 +1605,19 @@ class CanvasScene(QGraphicsScene):
         return None
 
     def _handle_at(self, pos: QPointF) -> CanvasHandle | None:
-        for it in self.items(pos):
-            if isinstance(it, CanvasHandle):
+        views = self.views()
+        items = (
+            self.items(
+                pos,
+                Qt.ItemSelectionMode.IntersectsItemShape,
+                Qt.SortOrder.DescendingOrder,
+                views[0].viewportTransform(),
+            )
+            if views
+            else self.items(pos)
+        )
+        for it in items:
+            if isinstance(it, CanvasHandle) and it.isVisible():
                 return it
         return None
 
@@ -1641,8 +1671,13 @@ class CanvasScene(QGraphicsScene):
                 return super().mousePressEvent(e)
             if self.marquee is not None:
                 self.clear_marquee()
-            if self._handle_at(pos) is not None:
-                return super().mousePressEvent(e)
+            ch = self._handle_at(pos)
+            if ch is not None:
+                self._dragging_canvas_handle = ch
+                ch.begin_drag()
+                self.set_hovered_canvas_edge(ch.key)
+                e.accept()
+                return
             ann = self._annotation_at(pos)
             if ann is None:
                 edge = self.canvas_edge_at(pos)

@@ -1689,7 +1689,7 @@ class EditorWidget(QWidget):
         el.addWidget(self.canvas_crop_content_btn)
         self.canvas_expand_btn = QPushButton("Expand (+100 px)")
         self.canvas_expand_btn.setToolTip("Add 100 px of empty space on every side (click repeatedly to expand further)")
-        self.canvas_expand_btn.clicked.connect(self.expand_canvas_preset)
+        self.canvas_expand_btn.clicked.connect(lambda _checked=False: self.expand_canvas_preset(100))
         el.addWidget(self.canvas_expand_btn)
         el.addSpacing(6)
         el.addWidget(QLabel("<b>Custom Size:</b>"))
@@ -1889,6 +1889,9 @@ class EditorWidget(QWidget):
         sc = self.scene
         if sc is None:
             return
+        if isinstance(amount, bool) or int(amount) <= 0:
+            amount = 100
+        amount = int(amount)
         fill = QColor(self._canvas_edit_fill)
         sc.pad_canvas(amount, amount, amount, amount, fill)
         self.view.fit()
