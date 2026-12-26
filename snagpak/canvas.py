@@ -719,6 +719,46 @@ class CanvasScene(QGraphicsScene):
     def snapshot(self) -> dict:
         return {"image": QImage(self.base_image), "items": self.elements(), "step": self.step_counter}
 
+    def export_undo_history(self, max_steps: int = 15) -> tuple[list[dict], int]:
+        """#10: Capture the undo stack as a sequence of snapshots (oldest -> newest) plus current index."""
+        n = self.undo_stack.count()
+        if n == 0:
+            return [self.snapshot()], 0
+        orig_idx = self.undo_stack.index()
+        start_idx = max(0, n - max_steps)
+        snaps: list[dict] = []
+        self.blockSignals(True)
+        self.undo_stack.blockSignals(True)
+        try:
+            for i in range(start_idx, n + 1):
+                self.undo_stack.setIndex(i)
+                snaps.append(self.snapshot())
+            self.undo_stack.setIndex(orig_idx)
+        finally:
+            self.undo_stack.blockSignals(False)
+            self.blockSignals(False)
+        rel_idx = max(0, min(len(snaps) - 1, orig_idx - start_idx))
+        return snaps, rel_idx
+
+    def load_undo_history(self, snapshots: list[dict], index: int) -> None:
+        """#10: Populate the undo stack from persisted snapshots so Ctrl+Z undoes across restarts."""
+        if not snapshots or len(snapshots) < 2:
+            return
+        self.blockSignals(True)
+        self.undo_stack.blockSignals(True)
+        try:
+            self.undo_stack.clear()
+            self.restore(snapshots[0])
+            for i in range(len(snapshots) - 1):
+                self.undo_stack.push(SnapshotCommand(self, snapshots[i], snapshots[i + 1], f"Edit {i + 1}"))
+            target = max(0, min(len(snapshots) - 1, int(index)))
+            self.undo_stack.setIndex(target)
+            self.undo_stack.setClean()
+        finally:
+            self.undo_stack.blockSignals(False)
+            self.blockSignals(False)
+        self._refresh_base()
+
     def restore(self, state: dict):
         self.clear_marquee()
         self.clearSelection()
@@ -2206,6 +2246,7 @@ class CanvasView(QGraphicsView):
                 old.item_drag_state.disconnect(self._on_item_drag_state)
                 old.deselect_requested.disconnect(self._on_deselect_requested)
                 old.selectionChanged.disconnect(self._on_selection_changed)
+                old.document_changed.disconnect(self._refresh_inline_editor_style)
             except (RuntimeError, TypeError):
                 pass
         self._finish_inline_edit(commit=False)
@@ -2218,6 +2259,7 @@ class CanvasView(QGraphicsView):
             scene.item_drag_state.connect(self._on_item_drag_state)
             scene.deselect_requested.connect(self._on_deselect_requested)
             scene.selectionChanged.connect(self._on_selection_changed)
+            scene.document_changed.connect(self._refresh_inline_editor_style)
             self._on_tool(scene.tool)
 
     def _on_tool(self, tool):
@@ -2299,6 +2341,13 @@ class CanvasView(QGraphicsView):
         self.hover_popup.unpin()
         self.hover_popup.hide_now()
 
+    def _refresh_inline_editor_style(self):
+        """#25: Keep the open inline text editor synced live with font size / family / style changes."""
+        if self._inline_editor is not None and self._inline_uid is not None and self.scene() is not None:
+            it = self.scene().item_by_uid(self._inline_uid)
+            if it is not None:
+                self._style_inline_editor(self._inline_editor, it)
+
     def _on_hover_item_modified(self, uid: str):
         """When styling changes in the floating edit box while inline-editing, refresh the editor live."""
         if self._inline_editor is not None and self._inline_uid == uid and self.scene() is not None:
@@ -2308,7 +2357,8 @@ class CanvasView(QGraphicsView):
 
     def _style_inline_editor(self, ed: QLineEdit, it: AnnotationItem):
         f = it.make_font()
-        f.setPixelSize(max(10, min(36, int(it.font_size * max(0.5, min(1.5, self.zoom()))))))
+        px = max(8, min(180, int(round(it.font_size * max(0.35, min(3.0, self.zoom()))))))
+        f.setPixelSize(px)
         ed.setFont(f)
         tc = QColor(it.text_color)
         fg = tc.name()
@@ -2318,6 +2368,13 @@ class CanvasView(QGraphicsView):
             f"QLineEdit {{ background: {bg}; color: {fg}; "
             f"border: 2px solid #1a73e8; border-radius: 4px; padding: 2px 4px; }}"
         )
+        # Resize inline edit box height/width so larger font sizes are immediately visible
+        from .qt import QFontMetrics
+        fm = QFontMetrics(f)
+        need_h = max(28, fm.height() + 14)
+        need_w = max(ed.width(), fm.horizontalAdvance(ed.text() or "Text") + 36)
+        vp_w = max(120, self.viewport().width() - 16)
+        ed.resize(min(vp_w, need_w), need_h)
 
     # ---------------------------------------------------------- simultaneous inline text edit + hover edit box
     def start_inline_edit(self, uid: str) -> bool:

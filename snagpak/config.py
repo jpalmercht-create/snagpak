@@ -22,6 +22,26 @@ def data_dir() -> Path:
 
 
 MODES = ("region", "window", "fullscreen", "open")
+
+DEFAULT_TOOL_HOTKEYS: dict[str, str] = {
+    "select": "S",
+    "draw": "D",
+    "arrow": "A",
+    "line": "L",
+    "rect": "R",
+    "ellipse": "O",
+    "callout": "C",
+    "text": "T",
+    "highlight": "H",
+    "blur": "B",
+    "step": "N",
+    "insert": "I",
+    "erase": "E",
+    "fill": "F",
+    "cutout": "X",
+    "crop": "K",
+    "effects": "G",
+}
 ACTIONS = ("editor", "clipboard", "library")
 DELAYS = (0, 3, 5, 10)
 
@@ -152,13 +172,15 @@ class Settings:
     blank_canvas_width: int = 1280
     blank_canvas_height: int = 720
     realesrgan_path: str = ""              # optional path to realesrgan-ncnn-vulkan for AI Enhance
+    tool_hotkeys: dict[str, str] = field(default_factory=lambda: dict(DEFAULT_TOOL_HOTKEYS))
 
     active_profile: int = 0
     profiles: list[CaptureProfile] = field(default_factory=default_profiles)
 
     def canvas_defaults(self) -> dict:
         skip = {"save_folder", "default_format", "auto_copy", "auto_open_editor",
-                "backend", "capture_shortcut", "active_profile", "profiles"}
+                "backend", "capture_shortcut", "active_profile", "profiles",
+                "tool_hotkeys", "realesrgan_path"}
         return {k: v for k, v in asdict(self).items() if k not in skip}
 
     def apply_canvas_defaults(self, d: dict) -> None:
@@ -192,7 +214,13 @@ class Settings:
                 raw = json.loads(p.read_text())
                 profiles = [CaptureProfile(**pr) for pr in raw.pop("profiles", [])] or default_profiles()
                 for k, v in raw.items():
-                    if hasattr(s, k):
+                    if k == "tool_hotkeys" and isinstance(v, dict):
+                        merged = dict(DEFAULT_TOOL_HOTKEYS)
+                        for tk, tv in v.items():
+                            if tk in merged and isinstance(tv, str) and len(tv.strip()) == 1:
+                                merged[tk] = tv.strip().upper()
+                        s.tool_hotkeys = merged
+                    elif hasattr(s, k):
                         setattr(s, k, v)
                 s.profiles = profiles
             except (ValueError, TypeError):

@@ -22,20 +22,21 @@ from . import stamps
 from .insert_dialog import StampLibraryDialog
 
 TOOL_SPECS = [
-    ("select", "Select", "V"),
-    ("draw", "Draw", "P"),
-    ("erase", "Erase", "K"),
+    ("select", "Select", "S"),
+    ("draw", "Draw", "D"),
+    ("erase", "Erase", "E"),
     ("arrow", "Arrow", "A"),
     ("line", "Line", "L"),
     ("rect", "Shape", "R"),
-    ("ellipse", "Ellipse", "E"),
+    ("ellipse", "Ellipse", "O"),
     ("callout", "Callout", "C"),
     ("text", "Text", "T"),
     ("highlight", "Highlight", "H"),
     ("blur", "Blur", "B"),
     ("step", "Step", "N"),
-    ("fill", "Fill", "G"),
+    ("fill", "Fill", "F"),
     ("cutout", "Cut Out", "X"),
+    ("crop", "Crop", "K"),
     ("insert", "Insert", "I"),
 ]
 
@@ -821,6 +822,9 @@ class EditorWidget(QWidget):
         self._build_context_pages()
         self.view.zoom_changed.connect(lambda z: self.zoom_label.setText(f"{z * 100:.0f}%"))
         self.tray.capture_activated.connect(self.open_capture)
+        self._font_preview_backup: dict[str, str] = {}
+        self.apply_tool_hotkeys()
+        self.view.installEventFilter(self)
         self._sync_enabled()
 
     # ---------------------------------------------------------------- UI
@@ -828,11 +832,11 @@ class EditorWidget(QWidget):
         self.tool_actions: dict[str, QAction] = {}
         grp = QActionGroup(self)
         grp.setExclusive(True)
+        self._tool_labels: dict[str, str] = {}
         for key, label, sc in TOOL_SPECS:
+            self._tool_labels[key] = label
             a = QAction(icon(key), label, self)
             a.setCheckable(True)
-            a.setShortcut(QKeySequence(sc))
-            a.setToolTip(f"{label} ({sc})")
             a.triggered.connect(lambda _c=False, k=key: self.set_tool(k))
             grp.addAction(a)
             self.ribbon.addAction(a)
@@ -897,6 +901,137 @@ class EditorWidget(QWidget):
         eff.setMenu(m)
         self.effects_button = eff
         self.ribbon.addWidget(eff)
+
+    def tool_hotkey(self, key: str) -> str:
+        from .config import DEFAULT_TOOL_HOTKEYS
+        hks = getattr(self.settings, "tool_hotkeys", None) or {}
+        v = str(hks.get(key, DEFAULT_TOOL_HOTKEYS.get(key, ""))).strip().upper()
+        return v[:1] if v else ""
+
+    def apply_tool_hotkeys(self) -> None:
+        """#11: Display each tool's hotkey in small text under the toolbar label."""
+        for key, act in self.tool_actions.items():
+            label = self._tool_labels.get(key, key.title())
+            hk = self.tool_hotkey(key)
+            act.setText(f"{label}\n{hk}" if hk else label)
+            act.setToolTip(f"{label} ({hk})" if hk else label)
+            btn = self.ribbon.widgetForAction(act)
+            if btn is not None:
+                btn.setStyleSheet("QToolButton { font-size: 10px; padding: 2px 4px; }")
+        if hasattr(self, "effects_button"):
+            hk = self.tool_hotkey("effects")
+            self.effects_button.setText(f"Effects\n{hk}" if hk else "Effects")
+            self.effects_button.setToolTip(f"Effects ({hk})" if hk else "Effects")
+            self.effects_button.setStyleSheet("QToolButton { font-size: 10px; padding: 2px 4px; }")
+
+    @staticmethod
+    def _is_typing_widget(w: QWidget | None) -> bool:
+        if w is None:
+            return False
+        from .qt import QAbstractSpinBox, QKeySequenceEdit, QPlainTextEdit, QTextEdit
+        if isinstance(w, (QLineEdit, QTextEdit, QPlainTextEdit, QAbstractSpinBox, QKeySequenceEdit)):
+            return True
+        if isinstance(w, QComboBox) and w.isEditable():
+            return True
+        return False
+
+    def handle_single_key_hotkey(self, key_text: str) -> bool:
+        """Trigger a tool hotkey if *key_text* matches a configured single-key tool shortcut."""
+        if not key_text or len(key_text) != 1 or not self.scene:
+            return False
+        ch = key_text.upper()
+        if ch == self.tool_hotkey("effects"):
+            if hasattr(self, "effects_button") and self.effects_button.isEnabled():
+                self.effects_button.showMenu()
+                return True
+        for key in self.tool_actions:
+            if ch == self.tool_hotkey(key):
+                self.set_tool(key)
+                return True
+        return False
+
+    def _maybe_handle_key_event(self, ev) -> bool:
+        mods = ev.modifiers()
+        if mods & (Qt.KeyboardModifier.ControlModifier
+                   | Qt.KeyboardModifier.AltModifier
+                   | Qt.KeyboardModifier.MetaModifier):
+            return False
+        if getattr(self.view, "_inline_editor", None) is not None:
+            return False
+        fw = QApplication.focusWidget()
+        if self._is_typing_widget(fw):
+            return False
+        txt = ev.text()
+        if txt and len(txt) == 1 and txt.isalpha():
+            return self.handle_single_key_hotkey(txt)
+        return False
+
+    def keyPressEvent(self, e):
+        if self._maybe_handle_key_event(e):
+            e.accept()
+            return
+        super().keyPressEvent(e)
+
+    def eventFilter(self, obj, ev):
+        if ev.type() == QEvent.Type.KeyPress and self.isVisible():
+            if self._maybe_handle_key_event(ev):
+                ev.accept()
+                return True
+        return super().eventFilter(obj, ev)
+
+    def revert_font_preview(self) -> None:
+        if not self._font_preview_backup or not self.scene:
+            self._font_preview_backup.clear()
+            return
+        for uid, orig_fam in list(self._font_preview_backup.items()):
+            it = self.scene.item_by_uid(uid)
+            if it is not None:
+                it.prepareGeometryChange()
+                it.font_family = orig_fam
+                it.update()
+        self._font_preview_backup.clear()
+        self.view._refresh_inline_editor_style()
+
+    def _install_font_hover_preview(self, combo: QFontComboBox, item_kinds: tuple[str, ...]):
+        """#26: Preview font family live while hovering options in the font dropdown; revert on leave/cancel."""
+        from .qt import QObject
+
+        class _RevertOnHide(QObject):
+            def __init__(self, cb, parent=None):
+                super().__init__(parent)
+                self._cb = cb
+
+            def eventFilter(self, _obj, ev):
+                if ev.type() in (QEvent.Type.Hide, QEvent.Type.Leave):
+                    self._cb()
+                return False
+
+        def _on_highlighted(idx: int):
+            if not self.scene or idx < 0:
+                return
+            fam = combo.itemText(idx)
+            if not fam:
+                return
+            items = [i for i in self.scene.selected_annotations() if i.kind in item_kinds]
+            if not items:
+                return
+            for it in items:
+                if it.uid not in self._font_preview_backup:
+                    self._font_preview_backup[it.uid] = it.font_family
+                it.prepareGeometryChange()
+                it.font_family = fam
+                it.update()
+            self.view._refresh_inline_editor_style()
+
+        def _commit_preview(_idx: int):
+            self._font_preview_backup.clear()
+
+        combo.highlighted.connect(_on_highlighted)
+        combo.activated.connect(_commit_preview)
+        v = combo.view()
+        if v is not None:
+            flt = _RevertOnHide(self.revert_font_preview, combo)
+            v.installEventFilter(flt)
 
     def _label(self, t):
         l = QLabel(t)
@@ -1216,6 +1351,7 @@ class EditorWidget(QWidget):
         l.addWidget(QLabel("Font"))
         self.callout_font_combo = QFontComboBox(); self.callout_font_combo.setMaximumWidth(140)
         self.callout_font_combo.setCurrentText(s.callout_font_family)
+        self._install_font_hover_preview(self.callout_font_combo, ("callout",))
         self.callout_font_combo.currentTextChanged.connect(lambda v: self._set_opt(
             {"callout_font_family": v}, ("callout",), {"font_family": v}))
         l.addWidget(self.callout_font_combo)
@@ -1252,6 +1388,7 @@ class EditorWidget(QWidget):
         # ---- Text
         w, l = self._page("Text")
         self.font_combo = QFontComboBox(); self.font_combo.setMaximumWidth(150); self.font_combo.setCurrentText(s.font_family)
+        self._install_font_hover_preview(self.font_combo, ("text",))
         self.font_combo.currentTextChanged.connect(lambda v: self._set_opt({"font_family": v}, ("text",), {"font_family": v}))
         l.addWidget(self.font_combo)
         self.font_spin = self._spin(6, 200, s.font_size, lambda v: self._set_opt(
@@ -1375,6 +1512,7 @@ class EditorWidget(QWidget):
         l.addWidget(QLabel("Font"))
         self.step_font_combo = QFontComboBox(); self.step_font_combo.setMaximumWidth(140)
         self.step_font_combo.setCurrentText(s.step_font_family)
+        self._install_font_hover_preview(self.step_font_combo, ("step",))
         self.step_font_combo.currentTextChanged.connect(lambda v: self._set_opt(
             {"step_font_family": v}, ("step",), {"font_family": v}))
         l.addWidget(self.step_font_combo)
@@ -1503,6 +1641,17 @@ class EditorWidget(QWidget):
         self.cutout_with_gap_btn.toggled.connect(lambda c: c and self._set_cutout_opts(gap=True))
         l.addWidget(QLabel("<i>Click 1st cut line, move, click 2nd cut line to remove & stitch</i>"))
         self._add_page("cutout", w, l)
+
+        # ---- Crop
+        w, l = self._page("Crop:")
+        b_apply = QPushButton("Apply Crop")
+        b_apply.clicked.connect(lambda: self.scene and self.scene.apply_crop())
+        b_cancel = QPushButton("Cancel")
+        b_cancel.clicked.connect(lambda: self.scene and self.scene.cancel_crop())
+        l.addWidget(b_apply)
+        l.addWidget(b_cancel)
+        l.addWidget(QLabel("<i>Drag the crop handles or draw a new box, then press Enter or Apply Crop (Esc cancels)</i>"))
+        self._add_page("crop", w, l)
 
         self._build_canvas_page()
         self.context_stack.setCurrentWidget(self._ctx_pages["select"])
@@ -2262,7 +2411,11 @@ class EditorWidget(QWidget):
             rec = self.library.get(cid)
             sc = CanvasScene(self.library.load_image(cid), self.settings.canvas_defaults(), self)
             sc.load_elements(rec["elements"])
-            sc.undo_stack.setClean()
+            hist = self.library.load_history(cid)
+            if hist is not None:
+                sc.load_undo_history(*hist)
+            else:
+                sc.undo_stack.setClean()
             sc.undo_stack.indexChanged.connect(lambda _i: self._on_changed())
             sc.document_changed.connect(lambda: self._sync_step_text_field())
             sc.document_changed.connect(lambda: self._sync_callout_text_field())
@@ -2297,6 +2450,7 @@ class EditorWidget(QWidget):
                 _APP_CLICK_DISPATCHER._views = [
                     r for r in _APP_CLICK_DISPATCHER._views if r() is not None and r() is not self.view]
             self.view._app_filter_installed = False
+
         self.view.hover_popup.hide_now()
         self.save_current()
         self._autosave.stop()
@@ -2533,6 +2687,8 @@ class EditorWidget(QWidget):
             return
         self.library.update_capture(cid, image=sc.base_image, elements=sc.elements(),
                                     thumbnail=sc.render_composite())
+        snaps, hidx = sc.export_undo_history(max_steps=15)
+        self.library.save_history(cid, snaps, hidx)
         sc.undo_stack.setClean()
         self.document_saved.emit(cid)
         self.refresh_tray()

@@ -271,8 +271,76 @@ class Library:
                 continue
             for p in (row["image_path"], row["thumb_path"]):
                 Path(p).unlink(missing_ok=True)
+            self.history_path(cid).unlink(missing_ok=True)
             self.db.execute("DELETE FROM captures WHERE id = ?", (cid,))
         self.db.commit()
+
+    def history_path(self, cid: int) -> Path:
+        d = self.root / "history"
+        d.mkdir(parents=True, exist_ok=True)
+        return d / f"{int(cid)}.json"
+
+    def save_history(self, cid: int, snapshots: list[dict], index: int,
+                     max_steps: int = 15, max_bytes: int = 25 * 1024 * 1024) -> None:
+        """#10: Persist per-image undo history beside library metadata with step and byte caps."""
+        if not snapshots or len(snapshots) < 2:
+            self.history_path(cid).unlink(missing_ok=True)
+            return
+        import base64
+        from .qt import QBuffer, QByteArray, QIODevice
+        # Keep the most recent max_steps + 1 snapshots around current index
+        if len(snapshots) > max_steps + 1:
+            trim = len(snapshots) - (max_steps + 1)
+            snapshots = snapshots[trim:]
+            index = max(0, index - trim)
+        encoded = []
+        total_bytes = 0
+        for snap in snapshots:
+            img = snap["image"]
+            ba = QByteArray()
+            buf = QBuffer(ba)
+            buf.open(QIODevice.OpenModeFlag.WriteOnly)
+            img.save(buf, "PNG")
+            b64 = base64.b64encode(bytes(ba)).decode("ascii")
+            entry = {"image_b64": b64, "items": snap.get("items", []), "step": int(snap.get("step", 1))}
+            encoded.append(entry)
+            total_bytes += len(b64)
+        # Trim oldest entries if total serialized size exceeds max_bytes
+        while len(encoded) > 2 and total_bytes > max_bytes:
+            removed = encoded.pop(0)
+            total_bytes -= len(removed["image_b64"])
+            index = max(0, index - 1)
+        payload = {"index": max(0, min(len(encoded) - 1, int(index))), "snapshots": encoded}
+        p = self.history_path(cid)
+        tmp = p.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(payload), encoding="utf-8")
+        tmp.replace(p)
+
+    def load_history(self, cid: int) -> tuple[list[dict], int] | None:
+        """#10: Load persisted per-image undo history, or None if unavailable."""
+        p = self.history_path(cid)
+        if not p.exists():
+            return None
+        import base64
+        try:
+            raw = json.loads(p.read_text(encoding="utf-8"))
+            snaps = []
+            for entry in raw.get("snapshots", []):
+                data = base64.b64decode(entry["image_b64"])
+                img = QImage()
+                if not img.loadFromData(data, "PNG") or img.isNull():
+                    return None
+                snaps.append({
+                    "image": img.convertToFormat(QImage.Format.Format_ARGB32),
+                    "items": list(entry.get("items", [])),
+                    "step": int(entry.get("step", 1)),
+                })
+            if len(snaps) < 2:
+                return None
+            idx = max(0, min(len(snaps) - 1, int(raw.get("index", len(snaps) - 1))))
+            return snaps, idx
+        except Exception:
+            return None
 
     def count(self) -> int:
         return self.db.execute("SELECT COUNT(*) FROM captures").fetchone()[0]

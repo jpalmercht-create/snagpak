@@ -289,6 +289,7 @@ EXPECTED = {
     "step": ["Step", "Shape", "Size", "Fill", "Border", "Shadow", "Font"],
     "fill": ["Flood Fill Color:"],
     "cutout": ["Cut Out Direction:", "Horizontal", "Vertical", "Edge Style:"],
+    "crop": ["Apply Crop", "Cancel"],
     "insert": ["Insert", "Browse Library...", "Import Image..."],
 }
 

@@ -270,6 +270,7 @@ class MainWindow(QMainWindow):
             self.act_region.setShortcut(QKeySequence(self.settings.capture_shortcut or "Print"))
             self._register_windows_hotkey()
             self._fill_profiles()
+            self.editor.apply_tool_hotkeys()
 
     # ---------------------------------------------------------------- capture
     def capture_with_profile(self):

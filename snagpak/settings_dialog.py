@@ -9,7 +9,7 @@ from .qt import (QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox,
                              QLabel, QLineEdit, QListWidget, QMessageBox, QPushButton, QSpinBox,
                              QTabWidget, QVBoxLayout, QWidget)
 
-from .config import ACTIONS, DELAYS, MODES, CaptureProfile, configure_gnome_print_screen
+from .config import ACTIONS, DEFAULT_TOOL_HOTKEYS, DELAYS, MODES, CaptureProfile, configure_gnome_print_screen
 from .icons import color_icon
 
 
@@ -59,6 +59,15 @@ class SettingsDialog(QDialog):
             self.win_hotkey_label = QLabel(tip_text)
             self.win_hotkey_label.setWordWrap(True)
             gf.addRow("", self.win_hotkey_label)
+        esr_row = QHBoxLayout()
+        self.realesrgan_edit = QLineEdit(getattr(settings, "realesrgan_path", ""))
+        self.realesrgan_edit.setPlaceholderText("Optional: path to realesrgan-ncnn-vulkan")
+        esr_browse = QPushButton("Browse...")
+        esr_browse.clicked.connect(lambda: self.realesrgan_edit.setText(
+            QFileDialog.getOpenFileName(self, "Select realesrgan-ncnn-vulkan", self.realesrgan_edit.text())[0]
+            or self.realesrgan_edit.text()))
+        esr_row.addWidget(self.realesrgan_edit); esr_row.addWidget(esr_browse)
+        gf.addRow("AI Enhance binary", esr_row)
         tabs.addTab(g, "General")
 
         # Annotations tab
@@ -99,6 +108,39 @@ class SettingsDialog(QDialog):
         pf.addRow(br)
         pl.addWidget(pf_w, 1)
         tabs.addTab(p, "Capture Profiles")
+
+        # Hotkeys tab (#11: single-key reassignable tool hotkeys)
+        hk_tab = QWidget(); hk_v = QVBoxLayout(hk_tab)
+        hk_info = QLabel("Single-key tool shortcuts (active when the window is focused and not typing in a text box; no 3-key combos):")
+        hk_info.setWordWrap(True)
+        hk_v.addWidget(hk_info)
+        from .qt import QGridLayout
+        hk_grid = QGridLayout()
+        self.hotkey_edits: dict[str, QLineEdit] = {}
+        cur_hks = dict(DEFAULT_TOOL_HOTKEYS)
+        cur_hks.update(getattr(settings, "tool_hotkeys", {}) or {})
+        tool_names = [
+            ("select", "Select"), ("draw", "Draw"), ("arrow", "Arrow"), ("line", "Line"),
+            ("rect", "Shape / Rect"), ("ellipse", "Ellipse"), ("callout", "Callout"), ("text", "Text"),
+            ("highlight", "Highlight"), ("blur", "Blur"), ("step", "Step"), ("insert", "Insert"),
+            ("erase", "Erase"), ("fill", "Fill"), ("cutout", "Cut Out"), ("crop", "Crop"),
+            ("effects", "Effects"),
+        ]
+        for idx, (tkey, tlabel) in enumerate(tool_names):
+            r, c = divmod(idx, 2)
+            ed_hk = QLineEdit(cur_hks.get(tkey, DEFAULT_TOOL_HOTKEYS[tkey]))
+            ed_hk.setMaxLength(1)
+            ed_hk.setFixedWidth(40)
+            ed_hk.textChanged.connect(lambda txt, e=ed_hk: e.setText(txt.upper()) if txt != txt.upper() else None)
+            self.hotkey_edits[tkey] = ed_hk
+            hk_grid.addWidget(QLabel(tlabel), r, c * 2)
+            hk_grid.addWidget(ed_hk, r, c * 2 + 1)
+        hk_v.addLayout(hk_grid)
+        reset_hk = QPushButton("Reset Hotkeys to Defaults")
+        reset_hk.clicked.connect(lambda: [self.hotkey_edits[k].setText(v) for k, v in DEFAULT_TOOL_HOTKEYS.items()])
+        hk_v.addWidget(reset_hk)
+        hk_v.addStretch(1)
+        tabs.addTab(hk_tab, "Hotkeys")
         self.plist.currentRowChanged.connect(self._load_profile)
         self.p_name.textEdited.connect(self._store_profile)
         for w in (self.p_mode, self.p_delay, self.p_action):
@@ -174,5 +216,10 @@ class SettingsDialog(QDialog):
         s.width = float(self.width.value()); s.font_family = self.font.currentText(); s.font_size = self.font_size.value()
         s.profiles = self.profiles
         s.active_profile = min(s.active_profile, len(self.profiles) - 1)
+        s.realesrgan_path = self.realesrgan_edit.text().strip()
+        s.tool_hotkeys = {
+            k: (e.text().strip().upper()[:1] or DEFAULT_TOOL_HOTKEYS[k])
+            for k, e in self.hotkey_edits.items()
+        }
         s.save()
         self.accept()
