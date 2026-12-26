@@ -2,18 +2,18 @@
 from __future__ import annotations
 
 import pytest
-from snagpak.qt import QPointF, Qt
-from snagpak.qt import QColor, QImage
-from snagpak.qt import QTest
-from snagpak.qt import QApplication, QLabel, QPushButton, QToolButton
+from squibild.qt import QPointF, Qt
+from squibild.qt import QColor, QImage
+from squibild.qt import QTest
+from squibild.qt import QApplication, QLabel, QPushButton, QToolButton
 
-import snagpak
-from snagpak import stamps
-from snagpak.config import Settings
-from snagpak.editor import EditorWidget, TOOL_SPECS, load_image_with_alpha
-from snagpak.insert_dialog import StampLibraryDialog
-from snagpak.items import ImageItem, item_from_dict
-from snagpak.library import Library
+import squibild
+from squibild import stamps
+from squibild.config import Settings
+from squibild.editor import EditorWidget, TOOL_SPECS, load_image_with_alpha
+from squibild.insert_dialog import StampLibraryDialog
+from squibild.items import ImageItem, item_from_dict
+from squibild.library import Library
 
 L = Qt.MouseButton.LeftButton
 N = Qt.KeyboardModifier.NoModifier
@@ -71,7 +71,7 @@ def visible_pixels(im: QImage) -> int:
 
 # ------------------------------------------------------------------ library
 def test_version_is_3_4():
-    assert snagpak.__version__ in ("3.4.0", "3.4.1", "3.4.2", "3.4.4", "3.4.5", "3.4.6", "3.4.7", "3.4.8", "4.0.0", "5.0.0")
+    assert squibild.__version__ in ("3.4.0", "3.4.1", "3.4.2", "3.4.4", "3.4.5", "3.4.6", "3.4.7", "3.4.8", "4.0.0", "5.0.0")
     assert ("insert", "Insert", "I") in TOOL_SPECS
 
 
@@ -207,8 +207,8 @@ def test_drag_resize_handle(editor):
     vp = ed.view.viewport()
     start = ed.view.mapFromScene(br)
     end = ed.view.mapFromScene(br + QPointF(64, 64))
-    from snagpak.qt import QEvent
-    from snagpak.qt import QMouseEvent
+    from squibild.qt import QEvent
+    from squibild.qt import QMouseEvent
     NB = Qt.MouseButton.NoButton
     mid = QPointF((start.x() + end.x()) / 2, (start.y() + end.y()) / 2)
     for typ, pt, btn, btns in ((QEvent.Type.MouseButtonPress, QPointF(start), L, L),

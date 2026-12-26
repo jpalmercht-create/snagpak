@@ -188,7 +188,7 @@ def _find_logo_png() -> "Path | None":
     ]
     meipass = getattr(sys, "_MEIPASS", None)
     if meipass:
-        candidates.insert(0, Path(meipass) / "snagpak" / "logo.png")
+        candidates.insert(0, Path(meipass) / "squibild" / "logo.png")
     for c in candidates:
         if c.is_file():
             return c

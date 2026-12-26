@@ -7,14 +7,14 @@ from pathlib import Path
 
 import pytest
 
-from snagpak import APP_ID, APP_NAME, __version__
-from snagpak.config import (
+from squibild import APP_ID, APP_NAME, __version__
+from squibild.config import (
     Settings,
     default_storage_dir,
     legacy_storage_dir,
     migrate_from_snagpak,
 )
-from snagpak.effects import find_realesrgan, realesrgan_models_dir
+from squibild.effects import find_realesrgan, realesrgan_models_dir
 
 
 def test_app_branding_constants():
@@ -56,7 +56,8 @@ def test_find_realesrgan_prefers_env_and_bundled(tmp_path: Path, monkeypatch: py
     # Fake a bundled tree
     d = tmp_path / "realesrgan"
     d.mkdir()
-    exe = d / "realesrgan-ncnn-vulkan"
+    import sys
+    exe = d / ("realesrgan-ncnn-vulkan.exe" if sys.platform == "win32" else "realesrgan-ncnn-vulkan")
     exe.write_text("#!/bin/sh\necho ok\n", encoding="utf-8")
     exe.chmod(0o755)
     (d / "models").mkdir()
@@ -84,8 +85,8 @@ def test_settings_realesrgan_path_roundtrip(tmp_path: Path, monkeypatch: pytest.
 
 
 def test_enhance_dialog_status_mentions_offline(qapp):
-    from snagpak.qt import QImage
-    from snagpak.editor import EnhanceDialog
+    from squibild.qt import QImage
+    from squibild.editor import EnhanceDialog
     img = QImage(32, 32, QImage.Format.Format_ARGB32)
     img.fill(0)
     dlg = EnhanceDialog(img, realesrgan_path="")

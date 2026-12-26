@@ -3,16 +3,16 @@ floating edit box locked to the selected element."""
 from __future__ import annotations
 
 import pytest
-from snagpak.qt import QPointF, Qt, QTimer
-from snagpak.qt import QColor, QImage
-from snagpak.qt import QTest
-from snagpak.qt import QApplication, QPushButton, QToolButton
+from squibild.qt import QPointF, Qt, QTimer
+from squibild.qt import QColor, QImage
+from squibild.qt import QTest
+from squibild.qt import QApplication, QPushButton, QToolButton
 
-from snagpak.config import Settings
-from snagpak.editor import EditorWidget
-from snagpak.hover_box import ColorSwatchButton
-from snagpak.items import CalloutItem, StepItem, item_from_dict
-from snagpak.library import Library
+from squibild.config import Settings
+from squibild.editor import EditorWidget
+from squibild.hover_box import ColorSwatchButton
+from squibild.items import CalloutItem, StepItem, item_from_dict
+from squibild.library import Library
 
 L = Qt.MouseButton.LeftButton
 N = Qt.KeyboardModifier.NoModifier
@@ -33,7 +33,7 @@ def img(w=800, h=600) -> QImage:
 def editor(qapp, tmp_path):
     # The fresh-launch test leaves deleteLater() windows pending; destroy them now,
     # while no popup menu is open, instead of inside a nested menu event loop.
-    from snagpak.qt import QEvent
+    from squibild.qt import QEvent
     QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
     qapp.processEvents()
     lib = Library(tmp_path)
@@ -323,7 +323,7 @@ def test_hover_with_nothing_selected_still_opens_box(editor):
 
 
 def test_gnome_print_screen_uses_appimage_path(monkeypatch):
-    from snagpak import config
+    from squibild import config
     monkeypatch.setenv("APPIMAGE", "/home/joe/Apps/SnagPak-3.4.1-x86_64.AppImage")
     cmds = config.gnome_print_screen_commands()
     assert ["gsettings", "set",
@@ -333,7 +333,7 @@ def test_gnome_print_screen_uses_appimage_path(monkeypatch):
 
 
 def test_gnome_print_screen_appimage_explicit_command_wins(monkeypatch):
-    from snagpak import config
+    from squibild import config
     monkeypatch.setenv("APPIMAGE", "/home/joe/Apps/SnagPak.AppImage")
     cmds = config.gnome_print_screen_commands("snagpak --capture region")
     # Explicit command argument wins unchanged (including legacy snagpak alias).
@@ -343,7 +343,7 @@ def test_gnome_print_screen_appimage_explicit_command_wins(monkeypatch):
 def test_gnome_print_screen_without_appimage_unchanged(monkeypatch):
     import shutil
     from pathlib import Path
-    from snagpak import config
+    from squibild import config
     monkeypatch.delenv("APPIMAGE", raising=False)
     expected = (shutil.which("squibild") or shutil.which("snagpak")
                 or str(Path.home() / ".local" / "bin" / "squibild"))

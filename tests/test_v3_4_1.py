@@ -4,15 +4,15 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from snagpak.qt import QPointF, QRectF, Qt
-from snagpak.qt import QColor, QImage
-from snagpak.qt import QTest
-from snagpak.qt import QApplication
+from squibild.qt import QPointF, QRectF, Qt
+from squibild.qt import QColor, QImage
+from squibild.qt import QTest
+from squibild.qt import QApplication
 
-from snagpak.config import Settings
-from snagpak.editor import EditorWidget
-from snagpak.items import FreehandItem
-from snagpak.library import Library
+from squibild.config import Settings
+from squibild.editor import EditorWidget
+from squibild.items import FreehandItem
+from squibild.library import Library
 
 L = Qt.MouseButton.LeftButton
 N = Qt.KeyboardModifier.NoModifier

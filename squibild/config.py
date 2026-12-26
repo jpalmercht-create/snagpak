@@ -304,7 +304,7 @@ class Settings:
 
 
 def gnome_print_screen_commands(command: str | None = None, binding: str = "Print") -> list[list[str]]:
-    """Return the gsettings commands that bind Print Screen to SnagPak on GNOME."""
+    """Return the gsettings commands that bind Print Screen to Squibild on GNOME."""
     snagpak_bin = (shutil.which("squibild") or shutil.which("snagpak") or str(Path.home() / ".local" / "bin" / "squibild"))
     appimage = os.environ.get("APPIMAGE")
     if command is None and appimage:

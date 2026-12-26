@@ -1,7 +1,7 @@
 """Single-instance IPC over QLocalServer / QLocalSocket.
 
-When SnagPak is launched (e.g. by the Print Screen binding) while another
-SnagPak is already running, the new process forwards its command to the
+When Squibild is launched (e.g. by the Print Screen binding) while another
+Squibild is already running, the new process forwards its command to the
 running instance and exits, so captures open inside the existing window.
 """
 from __future__ import annotations
@@ -102,7 +102,7 @@ def _wait_until_written(sock: QLocalSocket, timeout_ms: int) -> bool:
 
 
 class SingleInstanceServer(QObject):
-    """Listens for commands forwarded by later SnagPak launches."""
+    """Listens for commands forwarded by later Squibild launches."""
 
     message_received = pyqtSignal(dict)
 

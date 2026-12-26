@@ -1,8 +1,40 @@
 # Changelog
 
-All notable changes to SnagPak (formerly SnapTray) are documented in this file.
+All notable changes to Squibild (formerly SnagPak, and before that SnapTray) are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses [Semantic Versioning](https://semver.org/).
+
+## [5.0.0] - 2026-12-25
+
+### Changed
+
+- **Rebranded SnagPak to Squibild** across window titles, About, desktop entries, app ID, the `squibild` command, packages (.deb, AppImage, Flatpak, Snap, Windows), README and docs. The Python package directory is now `squibild/`. The old `snagpak` command stays as an alias for one release.
+- **Migration**: on first launch, existing SnagPak settings, library, undo history and captures are copied from `~/Pictures/SnagPak` (Windows: `%APPDATA%\SnagPak`) to `~/Pictures/Squibild`. The originals are not deleted or modified.
+- **New icon**: the teal squirrel holding a navy camera in a teal circle, with transparent background, in every size (PNG 16-512, `.ico`, SVG).
+- **Select persists**: Select stays the active tool through copy, paste, highlight, delete and clicking off a pasted image until another tool is chosen. Selecting an element switches to that element's tool.
+- **Canvas**: the Canvas tool is split into **Edit Canvas** (Crop to content, Expand +100 px per side, repeatable, and custom width and height) and **New Blank Canvas** (unchanged). The canvas edge is easier to grab, with a resize cursor on hover.
+- **Effects**: hovering an effect previews it; adjustable effects use live sliders with Apply and Cancel. Brightness is separate from sharpening, and a new **Contrast** tool was added. Sharpen is now **Clarity**, a two-way slider from soften to sharpen. Opacity goes down to 0%, and the strong ends of the ranges are stronger.
+- **Enhance (Upscale)**: 2x or 4x with a strength slider and live before/after preview. Real-ESRGAN AI super-resolution is bundled and runs offline; it falls back to Lanczos + detail sharpening when no Vulkan GPU is available.
+- **Tool hotkeys**: every toolbar tool has a single-key hotkey shown under its button (S Select, D Draw, A Arrow, L Line, R Rectangle, O Ellipse, C Callout, T Text, H Highlight, B Blur, N Step, I Insert, E Erase, F Fill, X Cut Out, K Crop, G Effects). Hotkeys can be reassigned in Settings > Hotkeys.
+- **Zoom** up to 6400%, with a pixel grid at high zoom. Canvas scrollbars use a high-contrast color.
+- Text, Callout and Step text size changes show live, even while the text edit box is open. Hovering a font style previews it on the text.
+- Cut Out has a **With gap** / **No gap** toggle. The Draw and Erase cursor shows the brush size. Move and resize cursors are distinct, and the hovered handle is highlighted.
+- Floating-object popup menus stay open while the object is selected, hide while it is moved or resized, and reappear when it is dropped.
+- Each image keeps its undo history after closing and reopening the app.
+
+### Added
+
+- **Flip** horizontal and vertical for a selection.
+- **Delete** clears a highlighted area of the flattened image, and dragging a highlighted area picks it up and moves it. Arrow keys nudge the selection or lifted piece by 1 px.
+- Pasting an image larger than the canvas asks whether to expand the canvas to fit.
+
+### Fixed
+
+- After a capture, the editor opens again (including the .deb on GNOME Wayland, where a minimized window still reports itself as visible). Cancelling with Esc still leaves the window as it was.
+- After resizing the canvas, the selection outline no longer stays at the previous canvas size.
+- Desktop entries declare specification Version 1.4 again, so `desktop-file-validate` on Ubuntu 22.04 accepts them.
+- The Flatpak build downloads the Real-ESRGAN zip as a declared source, because flatpak-builder builds without network access.
+- The per-user `install.sh` now installs Squibild (it still referred to SnagPak files).
 
 ## [4.0.0] - 2026-12-24
 

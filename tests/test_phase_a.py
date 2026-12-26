@@ -4,12 +4,12 @@
 from __future__ import annotations
 
 import pytest
-from snagpak.qt import QApplication, QColor, QImage, QKeyEvent, QPointF, QRect, QRectF, Qt, QTimer
-from snagpak.canvas import CanvasScene, CanvasView, copy_image_to_clipboard
-from snagpak.config import Settings
-from snagpak.editor import EditorWidget
-from snagpak.library import Library
-from snagpak.main_window import MainWindow
+from squibild.qt import QApplication, QColor, QImage, QKeyEvent, QPointF, QRect, QRectF, Qt, QTimer
+from squibild.canvas import CanvasScene, CanvasView, copy_image_to_clipboard
+from squibild.config import Settings
+from squibild.editor import EditorWidget
+from squibild.library import Library
+from squibild.main_window import MainWindow
 
 
 @pytest.fixture(scope="session")
@@ -37,7 +37,7 @@ def test_1_delete_selected_marquee_clears_pixels_and_undoes(qapp):
 
 
 def test_2_select_persists_through_copy_paste_delete_and_click_off(qapp, tmp_path, monkeypatch):
-    monkeypatch.setenv("SNAGPAK_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("SQUIBILD_DATA_DIR", str(tmp_path))
     lib = Library(tmp_path / "lib")
     cid = lib.add_capture(_red_image(300, 200))
     ed = EditorWidget(lib, Settings())
@@ -72,9 +72,9 @@ def test_2_select_persists_through_copy_paste_delete_and_click_off(qapp, tmp_pat
 
 
 def test_3_wayland_minimized_remaps_window_on_capture_success(qapp, tmp_path, monkeypatch):
-    monkeypatch.setenv("SNAGPAK_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("SQUIBILD_DATA_DIR", str(tmp_path))
     w = MainWindow(Library(tmp_path / "lib"), Settings())
-    monkeypatch.setattr("snagpak.main_window.grab_fullscreen_silent", lambda eng: (_red_image(), "portal"))
+    monkeypatch.setattr("squibild.main_window.grab_fullscreen_silent", lambda eng: (_red_image(), "portal"))
     w.show()
     qapp.processEvents()
     monkeypatch.setattr(w, "_on_wayland", lambda: True)

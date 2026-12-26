@@ -4,19 +4,19 @@ contextual options bar for every tool."""
 from __future__ import annotations
 
 import pytest
-from snagpak.qt import QPoint, QPointF, Qt
-from snagpak.qt import QColor, QImage
-from snagpak.qt import QTest
-from snagpak.qt import (QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QFontComboBox,
+from squibild.qt import QPoint, QPointF, Qt
+from squibild.qt import QColor, QImage
+from squibild.qt import QTest
+from squibild.qt import (QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QFontComboBox,
                              QLabel, QPushButton, QSpinBox)
 
-import snagpak
-from snagpak.canvas import CanvasScene
-from snagpak.config import Settings
-from snagpak.editor import TOOL_SPECS, EditorWidget
-from snagpak.hover_box import ColorSwatchButton
-from snagpak.items import EllipseItem, RectItem, item_from_dict
-from snagpak.library import Library
+import squibild
+from squibild.canvas import CanvasScene
+from squibild.config import Settings
+from squibild.editor import TOOL_SPECS, EditorWidget
+from squibild.hover_box import ColorSwatchButton
+from squibild.items import EllipseItem, RectItem, item_from_dict
+from squibild.library import Library
 
 
 @pytest.fixture(scope="session")
@@ -74,7 +74,7 @@ def tips(popup) -> list[str]:
 
 
 def test_version_is_3_2_0():
-    assert snagpak.__version__ in ("3.2.0", "3.3.0", "3.4.0", "3.4.1", "3.4.2", "3.4.4", "3.4.5", "3.4.6", "3.4.7", "3.4.8", "4.0.0", "5.0.0")
+    assert squibild.__version__ in ("3.2.0", "3.3.0", "3.4.0", "3.4.1", "3.4.2", "3.4.4", "3.4.5", "3.4.6", "3.4.7", "3.4.8", "4.0.0", "5.0.0")
 
 
 # ===================================================== 1. single vs double click, two edit modes

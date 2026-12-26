@@ -1,12 +1,12 @@
-from snagpak.qt import Qt
+from squibild.qt import Qt
 
 from conftest import make_image
 
 
 def test_main_window_flow(qapp, data_dir):
-    from snagpak.config import Settings
-    from snagpak.library import Library
-    from snagpak.main_window import MainWindow
+    from squibild.config import Settings
+    from squibild.library import Library
+    from squibild.main_window import MainWindow
     lib = Library()
     s = Settings()
     w = MainWindow(lib, s)
@@ -44,7 +44,7 @@ def test_main_window_flow(qapp, data_dir):
 
 
 def test_settings_roundtrip(data_dir):
-    from snagpak.config import CaptureProfile, Settings
+    from squibild.config import CaptureProfile, Settings
     s = Settings.load()
     assert len(s.profiles) == 4
     s.profiles.append(CaptureProfile("Custom", "window", 5, "library"))

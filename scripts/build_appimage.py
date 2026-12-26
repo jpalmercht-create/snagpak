@@ -8,7 +8,7 @@ What it does:
      project .venv is used when it has one; otherwise a private build venv is
      created under the work dir with a uv-managed Python (Debian's system
      Python 3.13 has no libpython3.13.so).
-  2. Runs PyInstaller --onedir on snagpak/__main__.py, bundling PyQt6
+  2. Runs PyInstaller --onedir on squibild/__main__.py, bundling PyQt6
      (QtDBus, QtSvg, QtNetwork, Wayland/X11/offscreen platform plugins,
      iconengines, imageformats) and Pillow, excluding unused Qt modules.
   3. Assembles an AppDir (AppRun, desktop entry, 256x256 icon, AppStream
@@ -72,7 +72,7 @@ exec "$BUNDLE/squibild" "$@"
 
 
 def version() -> str:
-    for line in (ROOT / "snagpak" / "__init__.py").read_text().splitlines():
+    for line in (ROOT / "squibild" / "__init__.py").read_text().splitlines():
         if line.startswith("__version__"):
             return line.split("=", 1)[1].strip().strip('"\'')
     raise SystemExit("version not found")
@@ -124,7 +124,7 @@ def ensure_build_python(work: Path) -> Path:
                          "Install uv (https://docs.astral.sh/uv/) or a Python that ships libpython.")
     print("Project .venv uses a Python without a shared libpython; "
           "creating a private build venv with a uv-managed Python.")
-    pyver = os.environ.get("SNAGPAK_APPIMAGE_PYTHON", "3.12")
+    pyver = os.environ.get("SQUIBILD_APPIMAGE_PYTHON", "3.12")
     run(["uv", "python", "install", pyver])
     bvenv = work / "venv"
     if not (bvenv / "bin" / "python").exists():
@@ -141,12 +141,12 @@ def pyinstaller(py: Path, work: Path) -> Path:
     for d in (dist, build):
         shutil.rmtree(d, ignore_errors=True)
     cmd = [py, "-m", "PyInstaller", "--noconfirm", "--clean", "--onedir", "--name", "squibild",
-           "--paths", ROOT, "--add-data", f"{ROOT / 'snagpak' / 'logo.png'}:snagpak", "--distpath", dist, "--workpath", build, "--specpath", spec]
+           "--paths", ROOT, "--add-data", f"{ROOT / 'squibild' / 'logo.png'}:squibild", "--distpath", dist, "--workpath", build, "--specpath", spec]
     for h in HIDDEN_IMPORTS:
         cmd += ["--hidden-import", h]
     for m in EXCLUDED_MODULES:
         cmd += ["--exclude-module", m]
-    cmd.append(ROOT / "snagpak" / "__main__.py")
+    cmd.append(ROOT / "squibild" / "__main__.py")
     # Build with a clean environment: variables set by an extracted/running AppImage
     # (LD_LIBRARY_PATH, QT_PLUGIN_PATH, APPDIR, ...) can stop PyInstaller from
     # collecting Qt's plugins or make it pick up the wrong libraries.

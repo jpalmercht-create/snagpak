@@ -8,12 +8,12 @@ import textwrap
 import pytest
 
 from conftest import make_image
-from snagpak.qt import QtDBus
+from squibild.qt import QtDBus
 
 FAKE = textwrap.dedent('''
     import sys
     sys.path.insert(0, sys.argv[2])
-    from snagpak.qt import (IS_PYQT6, QCoreApplication, QDBusAbstractAdaptor,
+    from squibild.qt import (IS_PYQT6, QCoreApplication, QDBusAbstractAdaptor,
                              QDBusArgument, QDBusConnection, QDBusMessage,
                              QDBusObjectPath, QObject, QTimer, QtCore,
                              pyqtSlot, qt_exec)
@@ -97,9 +97,9 @@ def test_qtdbus_portal_roundtrip(tmp_path):
             client = textwrap.dedent('''
                 import sys
                 sys.path.insert(0, %r)
-                from snagpak.qt import QApplication
+                from squibild.qt import QApplication
                 app = QApplication([])
-                from snagpak.capture import PortalBackend
+                from squibild.capture import PortalBackend
                 b = PortalBackend(timeout_ms=5000)
                 assert b.available(), "portal not visible"
                 img = b.capture("region")

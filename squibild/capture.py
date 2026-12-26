@@ -32,12 +32,12 @@ REQUEST_IFACE = "org.freedesktop.portal.Request"
 
 
 def is_flatpak() -> bool:
-    """True when SnagPak runs inside a Flatpak sandbox."""
+    """True when Squibild runs inside a Flatpak sandbox."""
     return os.path.exists("/.flatpak-info")
 
 
 def is_snap() -> bool:
-    """True when SnagPak runs inside a snap sandbox."""
+    """True when Squibild runs inside a snap sandbox."""
     return bool(os.environ.get("SNAP")) and bool(os.environ.get("SNAP_NAME"))
 
 
@@ -46,7 +46,7 @@ def is_sandboxed() -> bool:
 
     Sandboxed builds cannot write the portal PermissionStore directly, so silent
     portal screenshots may need GNOME's one-time permission dialog, which is only
-    shown while the SnagPak window is focused (see MainWindow).
+    shown while the Squibild window is focused (see MainWindow).
     """
     return is_flatpak() or is_snap()
 
@@ -199,7 +199,7 @@ class PortalBackend:
     def capture(self, mode: str, interactive: bool | None = None,
                 timeout_ms: int | None = None) -> QImage:
         """timeout_ms overrides how long to wait for a non-interactive response."""
-        token = f"snagpak{int(time.time() * 1000)}{os.getpid()}"
+        token = f"squibild{int(time.time() * 1000)}{os.getpid()}"
         if interactive is None:
             interactive = mode in ("region", "window")
         options = {"handle_token": token, "interactive": interactive, "modal": bool(interactive)}
@@ -258,7 +258,7 @@ class CommandBackend:
         raise NotImplementedError
 
     def capture(self, mode: str) -> QImage:
-        fd, out = tempfile.mkstemp(suffix=".png", prefix="snagpak-")
+        fd, out = tempfile.mkstemp(suffix=".png", prefix="squibild-")
         os.close(fd)
         os.unlink(out)
         try:
@@ -593,7 +593,7 @@ def _looks_blank(img: QImage) -> bool:
 
 
 def _command_fullscreen(binary_cmd: list[str]) -> QImage:
-    fd, out = tempfile.mkstemp(suffix=".png", prefix="snagpak-full-")
+    fd, out = tempfile.mkstemp(suffix=".png", prefix="squibild-full-")
     os.close(fd)
     os.unlink(out)
     try:
@@ -649,12 +649,12 @@ def _permission_via_gdbus(app_id: str, timeout_s: float) -> bool:
 
 
 def ensure_portal_screenshot_permission(app_id: str = "squibild", timeout_s: float = 2.0) -> bool:
-    """Grant SnagPak permission for non-interactive portal screenshots.
+    """Grant Squibild permission for non-interactive portal screenshots.
 
-    When launched from the app menu or a GNOME shortcut, the portal knows SnagPak
+    When launched from the app menu or a GNOME shortcut, the portal knows Squibild
     by its desktop app ID ("snagpak"). Without a stored permission, a silent
     Screenshot(interactive=False) needs an access dialog, which fails while the
-    SnagPak window is hidden ("Only the focused app is allowed to show a system
+    Squibild window is hidden ("Only the focused app is allowed to show a system
     access dialog", portal response code 2). Storing 'yes' for the app ID in the
     portal PermissionStore lets the silent grab succeed.
 
@@ -667,7 +667,7 @@ def ensure_portal_screenshot_permission(app_id: str = "squibild", timeout_s: flo
             return True
         ok2 = _permission_via_gdbus(app_id, timeout_s)
         if not ok2:
-            print(f"[snagpak] could not set portal screenshot permission for {app_id!r}",
+            print(f"[squibild] could not set portal screenshot permission for {app_id!r}",
                   file=sys.stderr, flush=True)
         return bool(ok2)
     except Exception:
@@ -708,7 +708,7 @@ def grab_fullscreen_silent(engine: "CaptureEngine | None" = None, env=None) -> t
 
     def log_failures():
         for f in failures:
-            print(f"[snagpak] silent fullscreen grab fallback: {f}", file=sys.stderr, flush=True)
+            print(f"[squibild] silent fullscreen grab fallback: {f}", file=sys.stderr, flush=True)
         failures.clear()
 
     win_backend = backends.get("windows") if backends else (WindowsCaptureBackend() if sys.platform == "win32" else None)
@@ -742,7 +742,7 @@ def grab_fullscreen_silent(engine: "CaptureEngine | None" = None, env=None) -> t
             if engine is not None:
                 engine.last_silent_permission_result = bool(granted)
             if granted:
-                print("[snagpak] granted portal screenshot permission for 'snagpak'; retrying",
+                print("[squibild] granted portal screenshot permission for 'snagpak'; retrying",
                       file=sys.stderr, flush=True)
             time.sleep(0.15)
             img = attempt("portal-retry", p)

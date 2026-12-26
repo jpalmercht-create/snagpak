@@ -283,7 +283,7 @@ class MainWindow(QMainWindow):
             f"<p style='margin:4px 0'>Version {__version__}</p>"
             f"<p>Open-source screen capture, annotation editor, and capture library "
             f"for Linux (Wayland &amp; X11) and Windows.</p>"
-            f"<p style='color:#5f6368;font-size:11px'>MIT License — formerly SnagPak</p>"
+            f"<p style='color:#5f6368;font-size:11px'>MIT License — formerly Squibild</p>"
         )
         info.setWordWrap(True)
         row.addWidget(info, 1)
@@ -339,10 +339,10 @@ class MainWindow(QMainWindow):
 
     def _prime_flatpak_portal_permission(self, mode: str) -> bool:
         """Flatpak only, first silent capture: ask the portal for a screenshot while
-        SnagPak's window is still visible and focused, so GNOME can show its one-time
-        "Allow SnagPak to take screenshots?" dialog (it refuses to show it for a
+        Squibild's window is still visible and focused, so GNOME can show its one-time
+        "Allow Squibild to take screenshots?" dialog (it refuses to show it for a
         hidden window: "Only the focused app is allowed to show a system access
-        dialog", response code 2). The priming frame contains SnagPak itself and is
+        dialog", response code 2). The priming frame contains Squibild itself and is
         discarded. Returns False when the user cancelled/denied the dialog."""
         if mode not in ("region", "fullscreen"):
             return True
@@ -362,7 +362,7 @@ class MainWindow(QMainWindow):
         except Exception:
             return True
         import sys
-        print("[snagpak] Flatpak: requesting screenshot permission while the window is focused",
+        print("[squibild] Flatpak: requesting screenshot permission while the window is focused",
               file=sys.stderr, flush=True)
         img = None
         try:
@@ -373,12 +373,12 @@ class MainWindow(QMainWindow):
         except CaptureCancelled:
             return False
         except Exception as e:
-            print(f"[snagpak] Flatpak permission request failed: {type(e).__name__}: {e}",
+            print(f"[squibild] Flatpak permission request failed: {type(e).__name__}: {e}",
                   file=sys.stderr, flush=True)
             return True
         if img is not None and not img.isNull() and not _looks_blank(img):
             self._set_flatpak_portal_granted(True)
-        del img  # discard the priming frame (SnagPak's own window is in it)
+        del img  # discard the priming frame (Squibild's own window is in it)
         return True
 
     @staticmethod
@@ -396,7 +396,7 @@ class MainWindow(QMainWindow):
             self.settings.save()
         except Exception as e:
             import sys
-            print(f"[snagpak] could not save settings: {e}", file=sys.stderr, flush=True)
+            print(f"[squibild] could not save settings: {e}", file=sys.stderr, flush=True)
 
     def _silent_portal_refused(self) -> bool:
         errors = getattr(self.engine, "last_silent_portal_errors", None) or []
@@ -409,7 +409,7 @@ class MainWindow(QMainWindow):
         return bool(session_info().get("wayland"))
 
     def _wayland_inactive_window(self) -> bool:
-        """True when SnagPak's window is shown but not focused on Wayland.
+        """True when Squibild's window is shown but not focused on Wayland.
 
         On GNOME Wayland a window minimized from the titlebar / Super+H keeps
         isVisible() == True, isMinimized() == False and isExposed() == True; the only
@@ -511,7 +511,7 @@ class MainWindow(QMainWindow):
 
     def _sandboxed_permission_needed(self) -> bool:
         """True when the silent portal grab was refused (response code 2: the portal
-        could not show its permission dialog because SnagPak's window is hidden) and
+        could not show its permission dialog because Squibild's window is hidden) and
         the permission could not be stored directly (e.g. inside a Flatpak sandbox)."""
         eng = self.engine
         if getattr(eng, "last_silent_permission_result", None) is not False:
@@ -528,12 +528,12 @@ class MainWindow(QMainWindow):
             return False
 
     def _retry_silent_grab_with_permission_prompt(self, timeout_ms: int = 30_000) -> QImage | None:
-        """Sandbox-safe fallback: briefly show and focus the SnagPak window so GNOME's
-        native one-time "Allow SnagPak to take screenshots?" dialog may appear, retry
+        """Sandbox-safe fallback: briefly show and focus the Squibild window so GNOME's
+        native one-time "Allow Squibild to take screenshots?" dialog may appear, retry
         the silent portal grab once with a longer timeout, then hide the window again."""
         import sys
         portal = self.engine.backends.get("portal")
-        print("[snagpak] portal screenshot permission unavailable (sandboxed?); "
+        print("[squibild] portal screenshot permission unavailable (sandboxed?); "
               "showing the window so the permission dialog can appear", file=sys.stderr, flush=True)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, False)
         if self.isMinimized():
@@ -554,7 +554,7 @@ class MainWindow(QMainWindow):
         except CaptureCancelled:
             img = None
         except Exception as e:
-            print(f"[snagpak] sandboxed permission retry failed: {type(e).__name__}: {e}",
+            print(f"[squibild] sandboxed permission retry failed: {type(e).__name__}: {e}",
                   file=sys.stderr, flush=True)
             img = None
         finally:
@@ -614,7 +614,7 @@ class MainWindow(QMainWindow):
 
     def add_blank_canvas(self, img: QImage) -> int:
         """New Blank Canvas: store the fresh canvas exactly like a screenshot (Library +
-        ~/Pictures/SnagPak, Quick Access tray slot 1, sidebar) and open it in the Editor."""
+        ~/Pictures/Squibild, Quick Access tray slot 1, sidebar) and open it in the Editor."""
         cid = self.add_capture(img, title="Blank Canvas", source="canvas", action="editor")
         self.statusBar().showMessage(f"Created blank canvas {img.width()} x {img.height()}", 4000)
         return cid

@@ -2,15 +2,15 @@
 from __future__ import annotations
 
 import pytest
-from snagpak.qt import QPointF, QRectF, Qt
-from snagpak.qt import QColor, QImage
-from snagpak.qt import QTest
-from snagpak.qt import QApplication, QPushButton, QSpinBox
+from squibild.qt import QPointF, QRectF, Qt
+from squibild.qt import QColor, QImage
+from squibild.qt import QTest
+from squibild.qt import QApplication, QPushButton, QSpinBox
 
-from snagpak.config import Settings
-from snagpak.editor import EditorWidget
-from snagpak.items import TextItem, item_from_dict
-from snagpak.library import Library
+from squibild.config import Settings
+from squibild.editor import EditorWidget
+from squibild.items import TextItem, item_from_dict
+from squibild.library import Library
 
 L = Qt.MouseButton.LeftButton
 N = Qt.KeyboardModifier.NoModifier
@@ -92,7 +92,7 @@ def ink_pixels(im: QImage) -> int:
 
 def glyph_heights(it: TextItem) -> list[float]:
     """Height of each laid-out glyph path (proxy for character size)."""
-    from snagpak.qt import QFont, QPainterPath, QTransform
+    from squibild.qt import QFont, QPainterPath, QTransform
     f = it.make_font()
     f.setUnderline(False)
     out = []

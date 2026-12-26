@@ -3,7 +3,7 @@ from datetime import datetime, timedelta
 import pytest
 
 from conftest import make_image
-from snagpak.library import Library
+from squibild.library import Library
 
 
 def test_db_location_respects_env(library, data_dir):
@@ -97,7 +97,7 @@ def test_search(library):
 
 
 def test_editable_layers_persist(library, qapp):
-    from snagpak.canvas import CanvasScene
+    from squibild.canvas import CanvasScene
     sc = CanvasScene(make_image())
     sc.add_annotation("arrow", 10, 10, p1=[0, 0], p2=[50, 40])
     sc.add_annotation("callout", 60, 20)

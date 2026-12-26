@@ -12,14 +12,14 @@ on:
     branches: ["**"]
     paths:
       - "snap/**"
-      - "snagpak/**"
+      - "squibild/**"
       - "scripts/fetch_realesrgan.py"
       - "pyproject.toml"
       - ".github/workflows/snap.yml"
   pull_request:
     paths:
       - "snap/**"
-      - "snagpak/**"
+      - "squibild/**"
       - "scripts/fetch_realesrgan.py"
       - "pyproject.toml"
       - ".github/workflows/snap.yml"
@@ -47,7 +47,7 @@ jobs:
       - name: Inspect snap
         run: |
           ls -la *.snap
-          unsquashfs -l "${{ steps.build.outputs.snap }}" | grep -E "meta/snap.yaml|meta/gui|bin/squibild-launch|lib/squibild/snagpak/app.py|lib/squibild/realesrgan/realesrgan-ncnn-vulkan|PyQt6/QtDBus|qt6/plugins/platforms" || true
+          unsquashfs -l "${{ steps.build.outputs.snap }}" | grep -E "meta/snap.yaml|meta/gui|bin/squibild-launch|lib/squibild/squibild/app.py|lib/squibild/realesrgan/realesrgan-ncnn-vulkan|PyQt6/QtDBus|qt6/plugins/platforms" || true
           unsquashfs -cat "${{ steps.build.outputs.snap }}" meta/snap.yaml
           echo "Real-ESRGAN staged size:"
           unsquashfs -ll "${{ steps.build.outputs.snap }}" | grep realesrgan | head -20 || true
@@ -60,11 +60,13 @@ jobs:
           squibild --version
           VERSION=$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
           squibild --version | grep -q "$VERSION"
-          snagpak --version | grep -q "$VERSION"
+          # A second snap app is exposed as "<snap>.<app>", so the compatibility
+          # command is "squibild.snagpak" (a bare "snagpak" alias needs a store alias).
+          squibild.snagpak --version | grep -q "$VERSION"
           # "snap run --shell" skips the app launcher bin/squibild-launch (which execs
-          # "python3 -m snagpak"), so set up the same PYTHONPATH the launcher uses
+          # "python3 -m squibild"), so set up the same PYTHONPATH the launcher uses
           # and run the import check with the snap's own python3.
-          snap run --shell squibild -c 'export PYTHONPATH="$SNAP/lib/squibild:$SNAP/usr/lib/python3/dist-packages"; python3 -c "import PyQt6.QtDBus, PyQt6.QtWidgets, PyQt6.QtSvg, PIL, snagpak; from snagpak.qt import QtDBus; assert QtDBus is not None; from snagpak.effects import find_realesrgan; assert find_realesrgan(); print(\"PyQt6 + Pillow + snagpak + bundled Real-ESRGAN OK\")"'
+          snap run --shell squibild -c 'export PYTHONPATH="$SNAP/lib/squibild:$SNAP/usr/lib/python3/dist-packages"; python3 -c "import PyQt6.QtDBus, PyQt6.QtWidgets, PyQt6.QtSvg, PIL, squibild; from squibild.qt import QtDBus; assert QtDBus is not None; from squibild.effects import find_realesrgan; assert find_realesrgan(); print(\"PyQt6 + Pillow + squibild + bundled Real-ESRGAN OK\")"'
 
       - name: Upload snap artifact
         uses: actions/upload-artifact@v4

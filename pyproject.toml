@@ -15,14 +15,14 @@ dependencies = ["PyQt6>=6.4", "Pillow>=9.0"]
 dev = ["pytest>=7"]
 
 [project.scripts]
-squibild = "snagpak.app:main"
-snagpak = "snagpak.app:main"
+squibild = "squibild.app:main"
+snagpak = "squibild.app:main"
 
 [tool.setuptools]
-packages = ["snagpak"]
+packages = ["squibild"]
 
 [tool.setuptools.package-data]
-snagpak = ["logo.png"]
+squibild = ["logo.png"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

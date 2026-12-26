@@ -6,13 +6,13 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import pytest
-from snagpak.qt import QColor, QImage, QPainter
-from snagpak.qt import QApplication
+from squibild.qt import QColor, QImage, QPainter
+from squibild.qt import QApplication
 
 
 _APP = QApplication.instance() or QApplication([])   # lives for the whole session
 
-from snagpak.qt import IS_PYQT5, QEvent, QMouseEvent, QPoint, QPointF, QTest, Qt
+from squibild.qt import IS_PYQT5, QEvent, QMouseEvent, QPoint, QPointF, QTest, Qt
 
 if IS_PYQT5 and QTest is not None:
     _orig_qtest_press = QTest.mousePress
@@ -58,13 +58,13 @@ def qapp():
 def data_dir(tmp_path, monkeypatch):
     path = tmp_path / "data"
     monkeypatch.setenv("SQUIBILD_DATA_DIR", str(path))
-    monkeypatch.setenv("SNAGPAK_DATA_DIR", str(path))
+    monkeypatch.setenv("SQUIBILD_DATA_DIR", str(path))
     return path
 
 
 @pytest.fixture
 def library(qapp, data_dir):
-    from snagpak.library import Library
+    from squibild.library import Library
     lib = Library()
     yield lib
     lib.close()
@@ -82,7 +82,7 @@ def make_image(w=200, h=120, color="#3366cc"):
 
 @pytest.fixture
 def scene(qapp):
-    from snagpak.canvas import CanvasScene
+    from squibild.canvas import CanvasScene
     return CanvasScene(make_image())
 
 

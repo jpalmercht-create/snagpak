@@ -1,7 +1,7 @@
-"""Persistent capture library: SQLite + real files mirrored in ~/Pictures/SnagPak.
+"""Persistent capture library: SQLite + real files mirrored in ~/Pictures/Squibild.
 
-Default location: ~/Pictures/SnagPak (override with SNAGPAK_DATA_DIR).
-Each capture is stored as a real PNG in ~/Pictures/SnagPak (or its mirrored
+Default location: ~/Pictures/Squibild (override with SQUIBILD_DATA_DIR).
+Each capture is stored as a real PNG in ~/Pictures/Squibild (or its mirrored
 subfolder), with SQLite tracking metadata, editable annotation layers (JSON),
 folders/subfolders, and tags.
 """

@@ -12,11 +12,11 @@ from types import SimpleNamespace
 import pytest
 from PIL import Image
 
-from snagpak import capture as cap
-from snagpak import config as cfg
-from snagpak import qt
-from snagpak import win_hotkey
-from snagpak.qt import (QAction, QActionGroup, QColor, QImage, QPoint, QPointF,
+from squibild import capture as cap
+from squibild import config as cfg
+from squibild import qt
+from squibild import win_hotkey
+from squibild.qt import (QAction, QActionGroup, QColor, QImage, QPoint, QPointF,
                          QUndoCommand, QUndoStack, Qt, enable_high_dpi_scaling,
                          event_global_pos, event_point, event_pos, qt_exec,
                          set_desktop_file_name)
@@ -253,7 +253,7 @@ def test_enable_windows_dpi_awareness(monkeypatch):
 # ============================================================ 4. Windows config & settings UI
 def test_windows_config_paths_and_gnome_guard(monkeypatch, tmp_path):
     monkeypatch.setattr(sys, "platform", "win32")
-    monkeypatch.delenv("SNAGPAK_DATA_DIR", raising=False)
+    monkeypatch.delenv("SQUIBILD_DATA_DIR", raising=False)
     monkeypatch.setenv("APPDATA", str(tmp_path))
     assert cfg.Settings.config_dir() == tmp_path / "Squibild"
     assert cfg.Settings.path() == tmp_path / "Squibild" / "settings.json"
@@ -262,7 +262,7 @@ def test_windows_config_paths_and_gnome_guard(monkeypatch, tmp_path):
 
 
 def test_settings_dialog_windows_layout(qapp, monkeypatch):
-    from snagpak.settings_dialog import SettingsDialog
+    from squibild.settings_dialog import SettingsDialog
     monkeypatch.setattr(sys, "platform", "win32")
     dlg = SettingsDialog(cfg.Settings(), hotkey_status="Global hotkey active: Print")
     items = [dlg.backend.itemText(i) for i in range(dlg.backend.count())]
@@ -278,7 +278,7 @@ def test_build_windows_icon_version_and_zip(tmp_path):
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
 
-    ico_path = mod.generate_ico(dst_ico=tmp_path / "snagpak.ico")
+    ico_path = mod.generate_ico(dst_ico=tmp_path / "squibild.ico")
     assert ico_path.exists() and ico_path.stat().st_size > 1000
     with Image.open(ico_path) as im:
         assert im.format == "ICO"

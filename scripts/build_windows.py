@@ -97,7 +97,7 @@ VSVersionInfo(
 def build_pyinstaller(ver: str, work: Path, ico: Path, ver_file: Path) -> Path:
     entry = work / "squibild_entry.py"
     entry.write_text(
-        "import sys\nfrom snagpak.app import main\nif __name__ == '__main__':\n    sys.exit(main())\n",
+        "import sys\nfrom squibild.app import main\nif __name__ == '__main__':\n    sys.exit(main())\n",
         encoding="utf-8",
     )
     dist_dir = work / "dist"
@@ -115,14 +115,14 @@ def build_pyinstaller(ver: str, work: Path, ico: Path, ver_file: Path) -> Path:
         "--workpath", str(build_dir),
         "--specpath", str(work),
         "--paths", str(ROOT),
-        "--add-data", f"{ROOT / 'snagpak' / 'logo.png'}{os.pathsep}snagpak",
+        "--add-data", f"{ROOT / 'squibild' / 'logo.png'}{os.pathsep}squibild",
         "--hidden-import", "PyQt5.QtCore",
         "--hidden-import", "PyQt5.QtGui",
         "--hidden-import", "PyQt5.QtWidgets",
         "--hidden-import", "PyQt5.QtNetwork",
         "--hidden-import", "PyQt5.QtSvg",
         "--hidden-import", "PIL.Image",
-        "--hidden-import", "snagpak.win_hotkey",
+        "--hidden-import", "squibild.win_hotkey",
         "--exclude-module", "PyQt6",
         "--exclude-module", "tkinter",
         str(entry),

@@ -1,13 +1,13 @@
 """Step numbering styles: 1, 2, 3 / A, B, C / a, b, c / I, II, III / i, ii, iii."""
 import pytest
-from snagpak.qt import QPointF, Qt
-from snagpak.qt import QImage
-from snagpak.qt import QComboBox, QLabel, QLayout, QToolBar
+from squibild.qt import QPointF, Qt
+from squibild.qt import QImage
+from squibild.qt import QComboBox, QLabel, QLayout, QToolBar
 
-from snagpak.config import Settings
-from snagpak.items import STEP_STYLE_LABELS, format_step_label
-from snagpak.library import Library
-from snagpak.main_window import MainWindow
+from squibild.config import Settings
+from squibild.items import STEP_STYLE_LABELS, format_step_label
+from squibild.library import Library
+from squibild.main_window import MainWindow
 
 EXPECTED_OPTIONS = ["1, 2, 3", "A, B, C", "a, b, c", "I, II, III", "i, ii, iii"]
 STYLE_KEYS = ["numbers", "upper_alpha", "lower_alpha", "upper_roman", "lower_roman"]
@@ -54,7 +54,7 @@ def test_format_unknown_style_falls_back_to_numbers():
 
 @pytest.fixture
 def win(qapp, tmp_path, monkeypatch):
-    monkeypatch.setenv("SNAGPAK_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("SQUIBILD_DATA_DIR", str(tmp_path / "data"))
     lib = Library(tmp_path / "lib")
     w = MainWindow(lib, Settings())
     w.resize(1460, 920)
@@ -178,7 +178,7 @@ def test_styled_steps_survive_serialization_undo_and_text_edit(win, qapp):
     assert sc.step_counter == 3
     sc.undo_stack.redo()
     assert _step_texts(sc) == ["I", "II", "III"]
-    from snagpak.items import item_from_dict
+    from squibild.items import item_from_dict
     restored = [item_from_dict(d).text for d in sorted(data, key=lambda d: d["number"])]
     assert restored == ["I", "II", "III"]
     # inline / toolbar text edits still work on styled steps
@@ -194,9 +194,9 @@ def test_styled_steps_survive_serialization_undo_and_text_edit(win, qapp):
 
 @pytest.mark.parametrize("shape", ["circle", "square", "rounded_square", "diamond", "hexagon"])
 def test_long_roman_labels_fit_inside_badge(qapp, shape):
-    from snagpak.qt import QFont, QFontMetricsF, QPainter
-    from snagpak.items import StepItem
-    from snagpak.qt import QRectF
+    from squibild.qt import QFont, QFontMetricsF, QPainter
+    from squibild.items import StepItem
+    from squibild.qt import QRectF
     for label in ["III", "VIII", "XVIII", "MMMCMXCIX"]:
         it = StepItem(QRectF(0, 0, 38, 38), 1)
         it.step_shape = shape

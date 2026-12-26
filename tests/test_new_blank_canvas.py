@@ -1,16 +1,16 @@
 """New Blank Canvas: Canvas bar mode toggle (Edit Canvas | New Blank Canvas),
 1280x720 white default, transparent / custom background, saved like a screenshot."""
 import pytest
-from snagpak.qt import QColor, QImage
+from squibild.qt import QColor, QImage
 
-from snagpak.config import Settings
-from snagpak.library import Library
-from snagpak.main_window import MainWindow
+from squibild.config import Settings
+from squibild.library import Library
+from squibild.main_window import MainWindow
 
 
 @pytest.fixture
 def win(qapp, tmp_path, monkeypatch):
-    monkeypatch.setenv("SNAGPAK_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("SQUIBILD_DATA_DIR", str(tmp_path / "data"))
     lib = Library(tmp_path / "lib")
     w = MainWindow(lib, Settings())
     w.resize(1460, 920)

@@ -5,12 +5,12 @@ from __future__ import annotations
 
 import pytest
 from PIL import ImageFilter
-from snagpak import effects
-from snagpak.qt import QApplication, QColor, QImage, QPainter
-from snagpak.canvas import CanvasScene
-from snagpak.config import Settings
-from snagpak.editor import EditorWidget, EnhanceDialog, LiveSliderEffectDialog
-from snagpak.library import Library
+from squibild import effects
+from squibild.qt import QApplication, QColor, QImage, QPainter
+from squibild.canvas import CanvasScene
+from squibild.config import Settings
+from squibild.editor import EditorWidget, EnhanceDialog, LiveSliderEffectDialog
+from squibild.library import Library
 
 
 @pytest.fixture(scope="session")
@@ -90,7 +90,7 @@ def test_19_enhance_upscale_2x_and_4x_and_dialog(qapp):
 
 
 def test_effects_menu_has_all_phase_c_entries(qapp, tmp_path, monkeypatch):
-    monkeypatch.setenv("SNAGPAK_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("SQUIBILD_DATA_DIR", str(tmp_path))
     lib = Library(tmp_path / "lib")
     cid = lib.add_capture(_split_img())
     ed = EditorWidget(lib, Settings())

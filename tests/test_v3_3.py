@@ -2,15 +2,15 @@
 from __future__ import annotations
 
 import pytest
-from snagpak.qt import QPoint, QPointF, Qt
-from snagpak.qt import QColor, QImage
-from snagpak.qt import QTest
-from snagpak.qt import QApplication
+from squibild.qt import QPoint, QPointF, Qt
+from squibild.qt import QColor, QImage
+from squibild.qt import QTest
+from squibild.qt import QApplication
 
-import snagpak
-from snagpak.config import Settings
-from snagpak.editor import EditorWidget
-from snagpak.library import Library
+import squibild
+from squibild.config import Settings
+from squibild.editor import EditorWidget
+from squibild.library import Library
 
 L = Qt.MouseButton.LeftButton
 N = Qt.KeyboardModifier.NoModifier
@@ -96,7 +96,7 @@ def item_point(it):
 
 
 def test_version_is_3_3_0():
-    assert snagpak.__version__ in ("3.3.0", "3.4.0", "3.4.1", "3.4.2", "3.4.4", "3.4.5", "3.4.6", "3.4.7", "3.4.8", "4.0.0", "5.0.0")
+    assert squibild.__version__ in ("3.3.0", "3.4.0", "3.4.1", "3.4.2", "3.4.4", "3.4.5", "3.4.6", "3.4.7", "3.4.8", "4.0.0", "5.0.0")
 
 
 # ============================================ 1. selecting pins edit box, switches tool, syncs bar

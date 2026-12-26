@@ -4,10 +4,10 @@ from __future__ import annotations
 import subprocess
 
 import pytest
-from snagpak.qt import QColor, QImage
-from snagpak.qt import QApplication
+from squibild.qt import QColor, QImage
+from squibild.qt import QApplication
 
-from snagpak import capture as cap
+from squibild import capture as cap
 
 
 @pytest.fixture(scope="session")

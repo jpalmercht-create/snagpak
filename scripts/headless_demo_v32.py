@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "scripts"))
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-os.environ["SNAGPAK_DATA_DIR"] = tempfile.mkdtemp(prefix="snagpak-demo-v32-")
+os.environ["SQUIBILD_DATA_DIR"] = tempfile.mkdtemp(prefix="squibild-demo-v32-")
 
 from PyQt6.QtCore import QPointF, Qt
 from PyQt6.QtTest import QTest
@@ -19,9 +19,9 @@ from PyQt6.QtWidgets import QApplication
 
 app = QApplication(sys.argv)
 from headless_demo import build_library  # noqa: E402
-from snagpak.config import Settings  # noqa: E402
-from snagpak.library import Library  # noqa: E402
-from snagpak.main_window import MainWindow  # noqa: E402
+from squibild.config import Settings  # noqa: E402
+from squibild.library import Library  # noqa: E402
+from squibild.main_window import MainWindow  # noqa: E402
 
 
 def main():
@@ -55,7 +55,7 @@ def main():
     step = sc.item_by_uid(s)
     sc.on_item_hover_enter(step)
     app.processEvents()
-    w.statusBar().showMessage("SnagPak v3.2: Arrow options bar, dashed rectangle + dotted ellipse, Step hover edit box (shape + Size, no font controls)")
+    w.statusBar().showMessage("Squibild v3.2: Arrow options bar, dashed rectangle + dotted ellipse, Step hover edit box (shape + Size, no font controls)")
     app.processEvents()
     assert w.grab().save(str(out / "editor_v3_2_arrow_bar.png"))
 
@@ -74,7 +74,7 @@ def main():
     QTest.mouseDClick(ed.view.viewport(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
                       ed.view.mapFromScene(center))
     app.processEvents()
-    w.statusBar().showMessage("SnagPak v3.2: Text options bar with Outline color & thickness; Callout double-clicked -> inline text edit + font-only edit box")
+    w.statusBar().showMessage("Squibild v3.2: Text options bar with Outline color & thickness; Callout double-clicked -> inline text edit + font-only edit box")
     app.processEvents()
     assert w.grab().save(str(out / "editor_v3_2_text_edit.png"))
     print("inline editor:", ed.view._inline_editor is not None, "mode:", ed.view.hover_popup.mode)

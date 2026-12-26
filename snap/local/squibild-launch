@@ -28,4 +28,4 @@ if [ -z "$SQUIBILD_DATA_DIR" ] && [ -z "$SNAGPAK_DATA_DIR" ] && [ -n "$SNAP_REAL
   export SQUIBILD_DATA_DIR="$SNAP_REAL_HOME/Pictures/Squibild"
 fi
 
-exec python3 -m snagpak "$@"
+exec python3 -m squibild "$@"

@@ -114,8 +114,9 @@ modules:
     buildsystem: simple
     build-commands:
       - install -d ${FLATPAK_DEST}/lib/squibild ${FLATPAK_DEST}/bin
-      - cp -r snagpak ${FLATPAK_DEST}/lib/squibild/
-      - python3 scripts/fetch_realesrgan.py --platform linux --dest ${FLATPAK_DEST}/lib/squibild/realesrgan
+      - cp -r squibild ${FLATPAK_DEST}/lib/squibild/
+      # flatpak-builder builds without network, so the zip is a declared source (downloaded beforehand).
+      - python3 scripts/fetch_realesrgan.py --platform linux --dest ${FLATPAK_DEST}/lib/squibild/realesrgan --cache .
       - install -Dm755 packaging/flatpak/squibild.sh ${FLATPAK_DEST}/bin/squibild
       - ln -sf squibild ${FLATPAK_DEST}/bin/snagpak
       - install -Dm644 packaging/squibild.desktop ${FLATPAK_DEST}/share/applications/${FLATPAK_ID}.desktop
@@ -130,3 +131,7 @@ modules:
     sources:
       - type: dir
         path: ../..
+      # Real-ESRGAN-ncnn-vulkan release zip (same URL + SHA256 as scripts/fetch_realesrgan.py)
+      - type: file
+        url: https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesrgan-ncnn-vulkan-20220424-ubuntu.zip
+        sha256: e5aa6eb131234b87c0c51f82b89390f5e3e642b7b70f2b9bbe95b6a285a40c96

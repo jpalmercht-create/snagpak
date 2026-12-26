@@ -1,6 +1,6 @@
 ---
 name: Bug report
-about: Report something that isn't working in SnagPak
+about: Report something that isn't working in Squibild
 title: "[Bug] "
 labels: bug
 assignees: ''
@@ -21,7 +21,7 @@ What you expected to happen.
 If helpful, attach screenshots.
 
 **Environment**
-- SnagPak version (`snagpak --version`):
+- Squibild version (`squibild --version`):
 - Distribution and version:
 - Desktop environment (GNOME, KDE, ...):
 - Session type (Wayland or X11):
@@ -29,5 +29,5 @@ If helpful, attach screenshots.
 
 **Terminal output**
 ```
-Paste any error output from running snagpak in a terminal.
+Paste any error output from running squibild in a terminal.
 ```

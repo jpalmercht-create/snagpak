@@ -1,5 +1,5 @@
 """Headless verification: boots the real MainWindow with sample data and
-saves screenshots of SnagPak v3 features:
+saves screenshots of earlier SnagPak v3 features:
   - editor_v3_draw_callout.png: Float Draw (Spray Paint), Flat Draw (Chalk),
     Eraser transparent stroke on base image leaving floating items intact,
     Circle Callout with draggable tail + active inline text editing +
@@ -19,16 +19,16 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-os.environ["SNAGPAK_DATA_DIR"] = tempfile.mkdtemp(prefix="snagpak-demo-v3-")
+os.environ["SQUIBILD_DATA_DIR"] = tempfile.mkdtemp(prefix="squibild-demo-v3-")
 
 from PyQt6.QtCore import QPointF, QRectF, Qt
 from PyQt6.QtGui import QColor, QFont, QImage, QPainter, QPen
 from PyQt6.QtWidgets import QApplication
 
 app = QApplication(sys.argv)
-from snagpak.config import Settings
-from snagpak.library import Library
-from snagpak.main_window import MainWindow
+from squibild.config import Settings
+from squibild.library import Library
+from squibild.main_window import MainWindow
 
 
 def font(px, bold=False):
@@ -190,7 +190,7 @@ def main():
 
     # Open simultaneous inline text editing + floating Hover Edit Box on the Circle Callout!
     w.editor.view.start_inline_edit(cuid)
-    w.statusBar().showMessage("SnagPak v3: Float/Flat Draw (Spray Paint & Chalk), Transparent Eraser, Step 'A', Circle Callout + simultaneous Edit Box")
+    w.statusBar().showMessage("Squibild v3: Float/Flat Draw (Spray Paint & Chalk), Transparent Eraser, Step 'A', Circle Callout + simultaneous Edit Box")
     app.processEvents()
 
     out = ROOT / "screenshots"

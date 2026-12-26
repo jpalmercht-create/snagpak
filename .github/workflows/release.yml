@@ -76,7 +76,7 @@ jobs:
       - name: Read version
         id: version
         run: |
-          VERSION=$(python3 -c 'import re,pathlib; print(re.search(r"^__version__\s*=\s*[\x22\x27]([^\x22\x27]+)", pathlib.Path("snagpak/__init__.py").read_text(), re.M).group(1))')
+          VERSION=$(python3 -c 'import re,pathlib; print(re.search(r"^__version__\s*=\s*[\x22\x27]([^\x22\x27]+)", pathlib.Path("squibild/__init__.py").read_text(), re.M).group(1))')
           echo "Squibild version: $VERSION"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
@@ -110,7 +110,7 @@ jobs:
           OUT=$(flatpak run --command=squibild io.github.jpalmercht_create.Squibild --version)
           echo "$OUT"
           echo "$OUT" | grep -q "$VERSION"
-          flatpak run --command=python3 io.github.jpalmercht_create.Squibild -c 'from snagpak.effects import find_realesrgan; p=find_realesrgan(); assert p, "bundled Real-ESRGAN missing"; print("Real-ESRGAN:", p)'
+          flatpak run --command=python3 io.github.jpalmercht_create.Squibild -c 'from squibild.effects import find_realesrgan; p=find_realesrgan(); assert p, "bundled Real-ESRGAN missing"; print("Real-ESRGAN:", p)'
 
       - name: Upload Flatpak bundle
         uses: actions/upload-artifact@v4
@@ -143,7 +143,7 @@ jobs:
 
       - name: Run tests
         env:
-          SNAGPAK_QT_API: pyqt5
+          SQUIBILD_QT_API: pyqt5
           QT_QPA_PLATFORM: offscreen
           # Qt's offscreen plugin on Windows finds no fonts unless the font dir is set.
           QT_QPA_FONTDIR: C:\Windows\Fonts
@@ -157,7 +157,7 @@ jobs:
       - name: Smoke-test Squibild.exe --version
         shell: pwsh
         run: |
-          $ver = python -c "from snagpak import __version__; print(__version__)"
+          $ver = python -c "from squibild import __version__; print(__version__)"
           $exe = "$env:RUNNER_TEMP\squibild-win-build\dist\Squibild\Squibild.exe"
           $out = & $exe --version 2>&1 | Out-String
           Write-Host "Squibild.exe --version -> $out"

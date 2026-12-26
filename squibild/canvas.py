@@ -958,7 +958,7 @@ class CanvasScene(QGraphicsScene):
         return img, bounds
 
     def copy_selected_items_to_clipboard(self) -> bool:
-        """Copy only the selected floating element(s) (transparent PNG + SnagPak item data)."""
+        """Copy only the selected floating element(s) (transparent PNG + Squibild item data)."""
         sel = self.selected_annotations()
         if not sel:
             return False

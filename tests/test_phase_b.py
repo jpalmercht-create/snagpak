@@ -4,11 +4,11 @@
 from __future__ import annotations
 
 import pytest
-from snagpak.qt import QApplication, QColor, QImage, QPainter, QPointF, Qt
-from snagpak.canvas import CanvasScene, CanvasView, copy_image_to_clipboard
-from snagpak.config import Settings
-from snagpak.editor import EditorWidget
-from snagpak.library import Library
+from squibild.qt import QApplication, QColor, QImage, QPainter, QPointF, Qt
+from squibild.canvas import CanvasScene, CanvasView, copy_image_to_clipboard
+from squibild.config import Settings
+from squibild.editor import EditorWidget
+from squibild.library import Library
 
 
 @pytest.fixture(scope="session")
@@ -60,7 +60,7 @@ def test_8_brush_and_eraser_cursor_preview_renders(qapp):
 
 
 def test_12_edit_canvas_crop_to_content_and_expand_100px(qapp, tmp_path, monkeypatch):
-    monkeypatch.setenv("SNAGPAK_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("SQUIBILD_DATA_DIR", str(tmp_path))
     lib = Library(tmp_path / "lib")
     im = QImage(160, 120, QImage.Format.Format_ARGB32)
     im.fill(QColor(0, 0, 0, 0))

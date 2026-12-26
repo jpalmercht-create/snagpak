@@ -1,4 +1,4 @@
-"""Render the Flathub listing screenshots (1280x800) with SnagPak itself, offscreen.
+"""Render the Flathub listing screenshots (1280x800) with Squibild itself, offscreen.
 
     QT_QPA_PLATFORM=offscreen python scripts/flathub_screenshots.py
 
@@ -19,7 +19,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 # at a 1280/1605 scale factor: the layout stays identical and the grab is exactly 1280x800.
 SCALE = 1280 / 1605
 os.environ.setdefault("QT_SCALE_FACTOR", repr(SCALE))
-os.environ["SNAGPAK_DATA_DIR"] = tempfile.mkdtemp(prefix="snagpak-flathub-shots-")
+os.environ["SQUIBILD_DATA_DIR"] = tempfile.mkdtemp(prefix="squibild-flathub-shots-")
 
 from PyQt6.QtCore import QPointF, Qt  # noqa: E402
 from PyQt6.QtTest import QTest  # noqa: E402
@@ -27,9 +27,9 @@ from PyQt6.QtWidgets import QApplication  # noqa: E402
 
 app = QApplication(sys.argv)
 from headless_demo import sample_chart, sample_login  # noqa: E402
-from snagpak.config import Settings  # noqa: E402
-from snagpak.library import Library  # noqa: E402
-from snagpak.main_window import MainWindow  # noqa: E402
+from squibild.config import Settings  # noqa: E402
+from squibild.library import Library  # noqa: E402
+from squibild.main_window import MainWindow  # noqa: E402
 
 OUT = ROOT / "docs" / "screenshots"
 
@@ -94,7 +94,9 @@ def main():
     app.processEvents()
     img = w.grab()
     img.setDevicePixelRatio(1.0)
-    assert (img.width(), img.height()) == (1280, 800), (img.width(), img.height())
+    if (img.width(), img.height()) != (1280, 800):
+        # The toolbar grew with the hotkey labels, so scale the grab to the listing size.
+        img = img.scaled(1280, 800, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
     assert img.save(str(OUT / "editor-annotations.png"))
 
     # Screenshot 2: a selected callout with its floating edit box.
@@ -109,7 +111,9 @@ def main():
     app.processEvents()
     img = w.grab()
     img.setDevicePixelRatio(1.0)
-    assert (img.width(), img.height()) == (1280, 800), (img.width(), img.height())
+    if (img.width(), img.height()) != (1280, 800):
+        # The toolbar grew with the hotkey labels, so scale the grab to the listing size.
+        img = img.scaled(1280, 800, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
     assert img.save(str(OUT / "callout-editing.png"))
     print("selected:", [i.kind for i in sc.selected_annotations()],
           "popup visible:", ed.view.hover_popup.isVisible())

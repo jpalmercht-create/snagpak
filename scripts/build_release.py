@@ -25,7 +25,7 @@ EXCLUDE_NAMES = {".venv", "__pycache__", ".pytest_cache", ".git", "realesrgan"}
 
 
 def version() -> str:
-    for line in (ROOT / "snagpak" / "__init__.py").read_text().splitlines():
+    for line in (ROOT / "squibild" / "__init__.py").read_text().splitlines():
         if line.startswith("__version__"):
             return line.split("=", 1)[1].strip().strip('"\'')
     raise SystemExit("version not found")
@@ -42,7 +42,7 @@ if ! python3 -c "import PyQt6.QtWidgets, PIL" >/dev/null 2>&1; then
   echo "  sudo apt install python3-pyqt6 python3-pil" >&2
   exit 1
 fi
-exec python3 -m snagpak "$@"
+exec python3 -m squibild "$@"
 """
 
 POSTINST = """#!/bin/sh
@@ -83,7 +83,7 @@ def build_deb(ver: str, out: Path) -> Path:
     (root / "DEBIAN").mkdir(parents=True)
     (root / "usr/bin").mkdir(parents=True)
     (root / "usr/lib/squibild").mkdir(parents=True)
-    shutil.copytree(ROOT / "snagpak", root / "usr/lib/squibild/snagpak", ignore=ignore)
+    shutil.copytree(ROOT / "squibild", root / "usr/lib/squibild/squibild", ignore=ignore)
     stage_realesrgan(root / "usr/lib/squibild/realesrgan")
     launcher = root / "usr/bin/squibild"
     launcher.write_text(LAUNCHER)

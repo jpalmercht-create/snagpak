@@ -1,7 +1,7 @@
-"""SnagPak built-in stamp / clipart library (v3.4).
+"""Squibild built-in stamp / clipart library (v3.4).
 
 100% original artwork drawn with QPainter vector paths on a 256x256 canvas,
-released under the MIT license together with SnagPak. No third-party or
+released under the MIT license together with Squibild. No third-party or
 stock imagery is used. Every stamp renders onto a fully transparent background.
 """
 from __future__ import annotations

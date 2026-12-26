@@ -4,20 +4,20 @@ from __future__ import annotations
 from datetime import datetime
 from pathlib import Path
 
-from snagpak.qt import QEvent, QPointF, QRect, QRectF, Qt
-from snagpak.qt import QColor, QImage, QKeyEvent, QKeySequence, QMouseEvent, QPainter
-from snagpak.qt import QApplication
+from squibild.qt import QEvent, QPointF, QRect, QRectF, Qt
+from squibild.qt import QColor, QImage, QKeyEvent, QKeySequence, QMouseEvent, QPainter
+from squibild.qt import QApplication
 
 from conftest import make_image
-from snagpak import config, effects
-from snagpak.canvas import (CanvasScene, CanvasView, clipboard_image,
+from squibild import config, effects
+from squibild.canvas import (CanvasScene, CanvasView, clipboard_image,
                              copy_image_to_clipboard)
-from snagpak.editor import CanvasSizeDialog, export_image
-from snagpak.items import (ARROW_CAPS, BLUR_MODES, LINE_STYLES, SHAPE_KINDS,
+from squibild.editor import CanvasSizeDialog, export_image
+from squibild.items import (ARROW_CAPS, BLUR_MODES, LINE_STYLES, SHAPE_KINDS,
                             STEP_SHAPES, ArrowItem, BlurItem, HighlightItem,
                             ImageItem, StepItem, TextItem)
-from snagpak.library import Library
-from snagpak.main_window import MainWindow
+from squibild.library import Library
+from squibild.main_window import MainWindow
 
 
 def drag(qapp, view, a, b):
@@ -358,7 +358,7 @@ def test_disk_mirroring_and_subfolder_queries(qapp, tmp_path):
 
 
 def test_default_storage_dir_is_pictures_snagpak(monkeypatch):
-    monkeypatch.delenv("SNAGPAK_DATA_DIR", raising=False)
+    monkeypatch.delenv("SQUIBILD_DATA_DIR", raising=False)
     assert config.default_storage_dir() == Path.home() / "Pictures" / "Squibild"
 
 

@@ -4,15 +4,15 @@ shows its window so GNOME's one-time permission dialog can appear, then retries.
 from __future__ import annotations
 
 import pytest
-from snagpak.qt import QTimer
-from snagpak.qt import QColor, QImage
-from snagpak.qt import QApplication
+from squibild.qt import QTimer
+from squibild.qt import QColor, QImage
+from squibild.qt import QApplication
 
-from snagpak import capture as cap
-from snagpak.capture import CaptureCancelled, CaptureError
-from snagpak.config import Settings
-from snagpak.library import Library
-from snagpak.main_window import MainWindow
+from squibild import capture as cap
+from squibild.capture import CaptureCancelled, CaptureError
+from squibild.config import Settings
+from squibild.library import Library
+from squibild.main_window import MainWindow
 
 
 def picture():
@@ -60,7 +60,7 @@ class NoQt:
 
 @pytest.fixture
 def win(qapp, tmp_path, monkeypatch):
-    monkeypatch.setenv("SNAGPAK_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("SQUIBILD_DATA_DIR", str(tmp_path))
     monkeypatch.setattr(cap.time, "sleep", lambda s: None)
     monkeypatch.setattr(cap.shutil, "which", lambda n: None)
     monkeypatch.setattr(cap, "QtScreenBackend", NoQt)

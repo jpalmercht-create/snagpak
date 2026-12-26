@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import pytest
-from snagpak.qt import QApplication, QColor, QImage, QLineEdit, Qt
-from snagpak.canvas import CanvasScene
-from snagpak.config import DEFAULT_TOOL_HOTKEYS, Settings
-from snagpak.editor import EditorWidget
-from snagpak.library import Library
-from snagpak.settings_dialog import SettingsDialog
+from squibild.qt import QApplication, QColor, QImage, QLineEdit, Qt
+from squibild.canvas import CanvasScene
+from squibild.config import DEFAULT_TOOL_HOTKEYS, Settings
+from squibild.editor import EditorWidget
+from squibild.library import Library
+from squibild.settings_dialog import SettingsDialog
 
 
 @pytest.fixture(scope="session")
@@ -23,7 +23,7 @@ def _img(w=200, h=150) -> QImage:
 
 
 def test_10_persistent_undo_history_survives_restart(qapp, tmp_path, monkeypatch):
-    monkeypatch.setenv("SNAGPAK_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("SQUIBILD_DATA_DIR", str(tmp_path))
     lib = Library(tmp_path / "lib")
     cid = lib.add_capture(_img())
 
@@ -50,7 +50,7 @@ def test_10_persistent_undo_history_survives_restart(qapp, tmp_path, monkeypatch
 
 
 def test_11_tool_hotkeys_defaults_labels_and_settings(qapp, tmp_path, monkeypatch):
-    monkeypatch.setenv("SNAGPAK_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("SQUIBILD_DATA_DIR", str(tmp_path))
     lib = Library(tmp_path / "lib")
     cid = lib.add_capture(_img())
     s = Settings()
@@ -81,7 +81,7 @@ def test_11_tool_hotkeys_defaults_labels_and_settings(qapp, tmp_path, monkeypatc
 
 
 def test_25_live_text_size_updates_open_inline_editor(qapp, tmp_path, monkeypatch):
-    monkeypatch.setenv("SNAGPAK_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("SQUIBILD_DATA_DIR", str(tmp_path))
     lib = Library(tmp_path / "lib")
     cid = lib.add_capture(_img(400, 300))
     ed = EditorWidget(lib, Settings())
@@ -104,7 +104,7 @@ def test_25_live_text_size_updates_open_inline_editor(qapp, tmp_path, monkeypatc
 
 
 def test_26_font_hover_preview_and_revert(qapp, tmp_path, monkeypatch):
-    monkeypatch.setenv("SNAGPAK_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("SQUIBILD_DATA_DIR", str(tmp_path))
     lib = Library(tmp_path / "lib")
     cid = lib.add_capture(_img(400, 300))
     ed = EditorWidget(lib, Settings())

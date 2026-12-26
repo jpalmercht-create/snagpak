@@ -1,4 +1,4 @@
-"""Entry point: snagpak [--capture region|window|fullscreen] [--delay N] [--library]."""
+"""Entry point: squibild [--capture region|window|fullscreen] [--delay N] [--library]."""
 from __future__ import annotations
 
 import argparse
@@ -25,7 +25,7 @@ def main(argv=None) -> int:
         from .win_hotkey import enable_windows_dpi_awareness
         enable_windows_dpi_awareness()
         try:
-            # Make Windows use SnagPak's own icon on the taskbar (not python.exe's).
+            # Make Windows use Squibild's own icon on the taskbar (not python.exe's).
             import ctypes
             ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("JosephPalmer.Squibild")
         except Exception:
@@ -48,7 +48,7 @@ def main(argv=None) -> int:
         name = default_server_name()
         payload = encode_message(args.capture, args.delay, args.library)
         if send_to_running_instance(payload, name):
-            # Another SnagPak is running: it handles the command in its own window.
+            # Another Squibild is running: it handles the command in its own window.
             return 0
         server = SingleInstanceServer(name, app)
         server.listen()
@@ -84,7 +84,7 @@ def main(argv=None) -> int:
         server.message_received.connect(on_message)
         app.aboutToQuit.connect(server.close)
 
-    # Fresh --capture launch with no window shown: cancelling quits instead of opening SnagPak.
+    # Fresh --capture launch with no window shown: cancelling quits instead of opening Squibild.
     w.quit_when_capture_cancelled_hidden = bool(args.capture)
 
     if args.capture:

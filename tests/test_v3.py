@@ -2,18 +2,18 @@
 from __future__ import annotations
 
 import pytest
-from snagpak.qt import QEvent, QPointF, Qt
-from snagpak.qt import QColor, QImage
-from snagpak.qt import QTest
-from snagpak.qt import QApplication
+from squibild.qt import QEvent, QPointF, Qt
+from squibild.qt import QColor, QImage
+from squibild.qt import QTest
+from squibild.qt import QApplication
 
-import snagpak
-from snagpak.canvas import CanvasScene
-from snagpak.config import Settings
-from snagpak.editor import EditorWidget
-from snagpak.items import (CALLOUT_STYLES, DRAW_TEXTURES, CalloutItem, FreehandItem, StepItem,
+import squibild
+from squibild.canvas import CanvasScene
+from squibild.config import Settings
+from squibild.editor import EditorWidget
+from squibild.items import (CALLOUT_STYLES, DRAW_TEXTURES, CalloutItem, FreehandItem, StepItem,
                             TextItem, item_from_dict)
-from snagpak.library import Library
+from squibild.library import Library
 
 
 @pytest.fixture(scope="session")
@@ -48,7 +48,7 @@ def make_scene_mouse(_ev_type, pos: QPointF, btn=Qt.MouseButton.LeftButton):
 
 
 def test_version_is_3_0_0():
-    assert snagpak.__version__ in ("3.0.0", "3.1.0", "3.2.0", "3.3.0", "3.4.0", "3.4.1", "3.4.2", "3.4.4", "3.4.5", "3.4.6", "3.4.7", "3.4.8", "4.0.0", "5.0.0")
+    assert squibild.__version__ in ("3.0.0", "3.1.0", "3.2.0", "3.3.0", "3.4.0", "3.4.1", "3.4.2", "3.4.4", "3.4.5", "3.4.6", "3.4.7", "3.4.8", "4.0.0", "5.0.0")
 
 
 # ============================================================ 1. Free Draw (Float & Flat + Textures)
