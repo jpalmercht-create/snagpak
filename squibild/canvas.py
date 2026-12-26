@@ -1150,6 +1150,7 @@ class CanvasScene(QGraphicsScene):
             if it is not None:
                 it.setSelected(True)
         if uids and self.tool != "select":
+            self._activation_keep_select = False
             self.item_activated.emit(uids[-1])
         self.status_message.emit(f"Pasted {len(uids)} floating element{'s' if len(uids) != 1 else ''}")
         return uids
@@ -1991,6 +1992,7 @@ class CanvasScene(QGraphicsScene):
                     self._press_index = self.undo_stack.index()
                     self._press_state = {i.uid: i.to_dict() for i in self.selected_annotations()}
                     if target_sel:
+                        self._activation_keep_select = bool(e.modifiers() & (Qt.KeyboardModifier.ShiftModifier | Qt.KeyboardModifier.ControlModifier))
                         self.item_activated.emit(ann.uid)
                     e.accept()
                     return
@@ -2003,6 +2005,7 @@ class CanvasScene(QGraphicsScene):
                 self._expand_selection_to_groups()
                 self._press_index = self.undo_stack.index()
                 self._press_state = {i.uid: i.to_dict() for i in self.selected_annotations()}
+                self._activation_keep_select = bool(e.modifiers() & (Qt.KeyboardModifier.ShiftModifier | Qt.KeyboardModifier.ControlModifier))
                 self.item_activated.emit(ann.uid)
                 return
             self.clearSelection()
@@ -2038,6 +2041,13 @@ class CanvasScene(QGraphicsScene):
                         self._expanding_group_sel = False
                     self._press_index = self.undo_stack.index()
                     self._press_state = {i.uid: i.to_dict() for i in self.selected_annotations()}
+                    # 5.0.5: Ctrl/Shift+click keeps the Select tool active for multi-select.
+                    self._activation_keep_select = True
+                    sel_now = self.selected_annotations()
+                    if sel_now:
+                        self.item_activated.emit((existing if existing in sel_now else sel_now[0]).uid)
+                    elif self.tool != "select":
+                        self.set_tool("select", keep_selection=True)
                     e.accept()
                     return
                 if not existing.isSelected():
@@ -2052,6 +2062,7 @@ class CanvasScene(QGraphicsScene):
                 self._expand_selection_to_groups()
                 self._press_index = self.undo_stack.index()
                 self._press_state = {i.uid: i.to_dict() for i in self.selected_annotations()}
+                self._activation_keep_select = bool(e.modifiers() & (Qt.KeyboardModifier.ShiftModifier | Qt.KeyboardModifier.ControlModifier))
                 self.item_activated.emit(existing.uid)
                 e.accept()
                 return
@@ -2118,6 +2129,29 @@ class CanvasScene(QGraphicsScene):
             existing = self._annotation_at(pos)
             if existing is not None:
                 self._select_like_press = True
+                # 5.0.5: Ctrl/Shift+click on an element toggles it in the multi-selection
+                # (and keeps Select active), even if the active tool switched earlier.
+                multi = bool(e.modifiers() & (Qt.KeyboardModifier.ShiftModifier | Qt.KeyboardModifier.ControlModifier))
+                if multi:
+                    members = self.group_members(existing.group_id) if existing.group_id else [existing]
+                    target_sel = not existing.isSelected()
+                    self._expanding_group_sel = True
+                    try:
+                        for m in members:
+                            m.setSelected(target_sel)
+                    finally:
+                        self._expanding_group_sel = False
+                    self._press_index = self.undo_stack.index()
+                    self._press_state = {i.uid: i.to_dict() for i in self.selected_annotations()}
+                    self._activation_keep_select = True
+                    if target_sel:
+                        self.item_activated.emit(existing.uid)
+                    elif len(self.selected_annotations()) >= 2:
+                        self.item_activated.emit(self.selected_annotations()[0].uid)
+                    elif self.tool != "select":
+                        self.set_tool("select", keep_selection=True)
+                    e.accept()
+                    return
                 if not existing.isSelected():
                     self.clearSelection()
                     existing.setSelected(True)
@@ -2125,6 +2159,7 @@ class CanvasScene(QGraphicsScene):
                 super().mousePressEvent(e)
                 self._press_index = self.undo_stack.index()
                 self._press_state = {i.uid: i.to_dict() for i in self.selected_annotations()}
+                self._activation_keep_select = bool(e.modifiers() & (Qt.KeyboardModifier.ShiftModifier | Qt.KeyboardModifier.ControlModifier))
                 self.item_activated.emit(existing.uid)
                 e.accept()
                 return
@@ -2250,6 +2285,7 @@ class CanvasScene(QGraphicsScene):
             self.clearSelection()
             created.setSelected(True)
         self.item_created.emit(uid)
+        self._activation_keep_select = False
         self.item_activated.emit(uid)
 
     def mouseReleaseEvent(self, e):
@@ -2382,6 +2418,7 @@ class CanvasScene(QGraphicsScene):
                     if not it.isSelected():
                         self.clearSelection()
                         it.setSelected(True)
+                    self._activation_keep_select = False
                     self.item_activated.emit(it.uid)
                     self.text_edit_requested.emit(it.uid)
                     return

@@ -4,6 +4,16 @@ All notable changes to Squibild (formerly SnagPak, and before that SnapTray) are
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses [Semantic Versioning](https://semver.org/).
 
+## [5.0.5] - 2026-12-26
+
+### Fixed
+
+- **Stacked Enhance on a selected element**: running Fast Enhance on a selected image after an earlier AI Enhance failed with `AttributeError: module 'squibild.effects' has no attribute 'enhance_image'`. The 5.0.4 selected-element Fast path called a function name that does not exist; it now calls `effects.enhance_upscale`, so Enhance methods can be applied repeatedly to the same element (AI then Fast, Fast then AI, at 2x or 4x, with Keep original size on or off).
+
+### Changed
+
+- **Select tool stays active for multi-select**: clicking a floating element still switches to that element's tool, except when Ctrl or Shift is held during the click. Then the Select tool stays active, so several elements can be selected without re-clicking Select. Ctrl/Shift+click on an element while another tool is active toggles that element into the multi-selection and returns to Select. Select also stays active while 2 or more elements are selected (including a group).
+
 ## [5.0.4] - 2026-12-26
 
 ### Added

@@ -1,6 +1,6 @@
 ; Squibild Windows 8.1 / 10 / 11 Installer (Inno Setup 6)
 #ifndef MyAppVersion
-  #define MyAppVersion "5.0.4"
+  #define MyAppVersion "5.0.5"
 #endif
 #ifndef MySourceDir
   #define MySourceDir "..\..\dist\Squibild"

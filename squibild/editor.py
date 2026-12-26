@@ -2639,6 +2639,18 @@ class EditorWidget(QWidget):
         it = sc.item_by_uid(uid) if sc is not None else None
         if it is None:
             return
+        # 5.0.5: Ctrl/Shift+click keeps the Select tool active so multi-select needs no
+        # re-click of Select, and Select stays active while 2+ items are selected.
+        keep_select = bool(getattr(sc, "_activation_keep_select", False))
+        sc._activation_keep_select = False
+        if keep_select or len(sc.selected_annotations()) >= 2:
+            if sc.tool != "select":
+                sc.set_tool("select", keep_selection=True)
+            if "select" in self.tool_actions:
+                self.tool_actions["select"].setChecked(True)
+            self._switch_context_page("select")
+            self._sync_bar_from_item(it)
+            return
         # Pasted images stay in Select so Select persists through copy/paste/click-off.
         if sc.tool == "select" and it.kind == "image" and getattr(it, "pasted", False):
             self._sync_bar_from_item(it)
@@ -3229,7 +3241,7 @@ class EditorWidget(QWidget):
                 )
         else:
             if single_item is not None and isinstance(single_item, ImageItem):
-                out_img, _shift = effects.enhance_image(
+                out_img, _shift = effects.enhance_upscale(
                     src, scale=scale, strength=strength, mode="lanczos",
                     realesrgan_bin=esrgan, keep_original_size=keep_orig, model=model,
                 )

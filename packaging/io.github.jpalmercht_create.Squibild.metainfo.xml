@@ -65,6 +65,11 @@
     <binary>snagpak</binary>
   </provides>
   <releases>
+    <release version="5.0.5" date="2026-12-26">
+      <description>
+        <p>5.0.5 fixes: stacked Enhance on a selected element (Fast after AI no longer errors), and Ctrl/Shift+click keeps the Select tool active for multi-select.</p>
+      </description>
+    </release>
     <release version="5.0.4" date="2026-12-26">
       <description>
         <p>5.0.4 editor polish: Crop to Selection on marquee right-click, single-box WYSIWYG text with live resize re-fit, right-side popups with Font/Size labels, fast WYSIWYG curved-text editing, and tight alpha-bbox selected-element Enhance.</p>
