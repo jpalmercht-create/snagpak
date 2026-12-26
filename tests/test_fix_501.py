@@ -212,3 +212,78 @@ def test_f5_nudge_and_lifted_drag_fast_and_no_top_left_jump(qapp, tmp_path):
     sc.undo_stack.undo()
     assert abs(lifted.pos().x() - x0) < 0.01
     ed.shutdown()
+
+
+def test_f6_toolbar_buttons_keep_size_with_corner_hotkey_badges(qapp, tmp_path):
+    """F6: Toolbar buttons keep single-line label & full size; hotkeys show as corner badges and tooltips."""
+    lib = Library(tmp_path / "lib")
+    cid = lib.add_capture(_make_img(200, 150))
+    ed = EditorWidget(lib, Settings())
+    ed.resize(1200, 800)
+    ed.open_capture(cid)
+    ed.show()
+    qapp.processEvents()
+
+    for key, act in ed.tool_actions.items():
+        assert "\n" not in act.text()
+        btn = ed.ribbon.widgetForAction(act)
+        assert btn is not None
+        assert "font-size: 10px" not in btn.styleSheet()
+        hk = ed.tool_hotkey(key)
+        if hk:
+            assert ed._hotkey_badges[key].text() == hk
+            assert f"({hk})" in act.toolTip()
+    ed.shutdown()
+
+
+def test_f7_menu_bar_replaces_upper_capture_toolbar(qapp, tmp_path):
+    """F7: Upper CaptureBar toolbar is removed; actions live in QMenuBar + compact Capture button on ribbon."""
+    from squibild.main_window import MainWindow
+    from squibild.qt import QToolBar
+
+    lib = Library(tmp_path / "lib")
+    win = MainWindow(library=lib, settings=Settings())
+    win.show()
+    qapp.processEvents()
+
+    assert win.capture_bar is None
+    top_bars = [tb for tb in win.findChildren(QToolBar) if tb.objectName() == "CaptureBar"]
+    assert top_bars == []
+
+    menu_titles = [a.text().replace("&", "") for a in win.menuBar().actions()]
+    for expected in ("Capture", "File", "View", "Settings", "Help"):
+        assert expected in menu_titles
+
+    assert win.editor.capture_button is not None
+    assert win.editor.capture_button.text() == "Capture"
+    win.close()
+
+
+def test_f8_bottom_right_zoom_overlay_controls(qapp):
+    """F8: Dedicated zoom widget (-, editable %, +, Fit) sits at bottom-right of CanvasView and works."""
+    sc = CanvasScene(_make_img(400, 300))
+    view = CanvasView(sc)
+    view.resize(800, 600)
+    view.show()
+    qapp.processEvents()
+
+    ov = view.zoom_overlay
+    assert ov.isVisible()
+    # Positioned in the bottom-right quadrant of the view
+    assert ov.x() > view.width() // 2
+    assert ov.y() > view.height() // 2
+
+    z0 = view.zoom()
+    ov.zoom_in_btn.click()
+    assert view.zoom() > z0
+    ov.zoom_out_btn.click()
+    assert abs(view.zoom() - z0) < 0.05
+
+    ov.zoom_edit.setText("250")
+    ov.zoom_edit.returnPressed.emit()
+    assert abs(view.zoom() - 2.5) < 0.01
+    assert ov.zoom_edit.text() == "250%"
+
+    ov.fit_btn.click()
+    assert view.zoom() <= 1.0
+    view.close()

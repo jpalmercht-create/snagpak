@@ -841,6 +841,23 @@ class EditorWidget(QWidget):
 
     # ---------------------------------------------------------------- UI
     def _build_ribbon(self):
+        self._hotkey_badges: dict[str, QLabel] = {}
+        self.capture_button = QToolButton()
+        self.capture_button.setObjectName("RibbonCaptureBtn")
+        self.capture_button.setText("Capture")
+        self.capture_button.setIcon(icon("region"))
+        self.capture_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
+        self.capture_button.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup)
+        self.capture_button.setToolTip("Capture screen region (click arrow for Window, Full Screen, or Profile)")
+        self.capture_button.setStyleSheet(
+            "QToolButton#RibbonCaptureBtn { background: #1f3b57; color: white; border-radius: 4px; padding: 3px 6px; font-weight: bold; }"
+            "QToolButton#RibbonCaptureBtn:hover { background: #2d5277; }"
+        )
+        self.capture_menu = QMenu(self.capture_button)
+        self.capture_button.setMenu(self.capture_menu)
+        self.ribbon.addWidget(self.capture_button)
+        self.ribbon.addSeparator()
+
         self.tool_actions: dict[str, QAction] = {}
         grp = QActionGroup(self)
         grp.setExclusive(True)
@@ -920,21 +937,56 @@ class EditorWidget(QWidget):
         v = str(hks.get(key, DEFAULT_TOOL_HOTKEYS.get(key, ""))).strip().upper()
         return v[:1] if v else ""
 
+    def _set_button_hotkey_badge(self, key: str, btn: QWidget | None, hk: str) -> None:
+        """F6: Overlay a small corner hotkey badge without changing the toolbar button's size."""
+        if btn is None:
+            return
+        badge = self._hotkey_badges.get(key)
+        if badge is None:
+            badge = QLabel(btn)
+            badge.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+            badge.setStyleSheet(
+                "QLabel { background: rgba(31, 59, 87, 36); color: #1f3b57; "
+                "font-size: 8.5px; font-weight: 700; border-radius: 3px; padding: 0px 3px; }"
+            )
+            self._hotkey_badges[key] = badge
+
+            from .qt import QEvent, QObject
+
+            class _BadgePos(QObject):
+                def eventFilter(self, obj, ev):
+                    if ev.type() in (QEvent.Type.Resize, QEvent.Type.Show):
+                        badge.adjustSize()
+                        badge.move(max(1, obj.width() - badge.width() - 2), 1)
+                        badge.raise_()
+                    return False
+
+            flt = _BadgePos(btn)
+            btn.installEventFilter(flt)
+            badge._pos_filter = flt
+        badge.setText(hk)
+        badge.setVisible(bool(hk))
+        badge.adjustSize()
+        badge.move(max(1, btn.width() - badge.width() - 2), 1)
+        badge.raise_()
+
     def apply_tool_hotkeys(self) -> None:
-        """#11: Display each tool's hotkey in small text under the toolbar label."""
+        """#11/F6: Keep full toolbar button size; show hotkey in tooltip and corner badge."""
         for key, act in self.tool_actions.items():
             label = self._tool_labels.get(key, key.title())
             hk = self.tool_hotkey(key)
-            act.setText(f"{label}\n{hk}" if hk else label)
+            act.setText(label)
             act.setToolTip(f"{label} ({hk})" if hk else label)
             btn = self.ribbon.widgetForAction(act)
             if btn is not None:
-                btn.setStyleSheet("QToolButton { font-size: 10px; padding: 2px 4px; }")
+                btn.setStyleSheet("")
+                self._set_button_hotkey_badge(key, btn, hk)
         if hasattr(self, "effects_button"):
             hk = self.tool_hotkey("effects")
-            self.effects_button.setText(f"Effects\n{hk}" if hk else "Effects")
+            self.effects_button.setText("Effects")
             self.effects_button.setToolTip(f"Effects ({hk})" if hk else "Effects")
-            self.effects_button.setStyleSheet("QToolButton { font-size: 10px; padding: 2px 4px; }")
+            self.effects_button.setStyleSheet("")
+            self._set_button_hotkey_badge("effects", self.effects_button, hk)
 
     @staticmethod
     def _is_typing_widget(w: QWidget | None) -> bool:

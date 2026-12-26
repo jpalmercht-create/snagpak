@@ -23,12 +23,9 @@ from .settings_dialog import SettingsDialog
 
 STYLE = """
 QMainWindow, QWidget { font-size: 10pt; }
-QToolBar#CaptureBar { background: #1f3b57; border: 0; padding: 4px 6px; spacing: 4px; }
-QToolBar#CaptureBar QToolButton { color: white; padding: 4px 8px; border-radius: 4px; }
-QToolBar#CaptureBar QToolButton:hover { background: #2d5277; }
-QToolBar#CaptureBar QToolButton:checked { background: #f5f7fa; color: #1f3b57; font-weight: bold; }
-QToolBar#CaptureBar QLabel { color: #dbe6f1; padding: 0 4px; }
-QToolBar#CaptureBar QComboBox { min-width: 70px; }
+QMenuBar { background: #1f3b57; color: #f5f7fa; padding: 2px 6px; spacing: 4px; }
+QMenuBar::item { background: transparent; color: #f5f7fa; padding: 4px 10px; border-radius: 4px; }
+QMenuBar::item:selected { background: #2d5277; }
 QToolBar#Ribbon { background: #f5f7fa; border-bottom: 1px solid #d0d7de; padding: 2px 6px; spacing: 2px; }
 QToolBar#Ribbon QToolButton { min-width: 48px; padding: 3px 4px; border-radius: 4px; }
 QToolBar#Ribbon QToolButton:checked { background: #d2e3fc; border: 1px solid #8ab4f8; }
@@ -73,7 +70,9 @@ class MainWindow(QMainWindow):
         self.splitter.setStretchFactor(1, 0)
         self.setCentralWidget(self.splitter)
         self.setStatusBar(QStatusBar())
-        self._build_capture_bar()
+        self._capture_delay = 0
+        self._active_profile_idx = max(0, min(self.settings.active_profile, max(0, len(self.settings.profiles) - 1)))
+        self._build_menu_bar()
 
         self.sidebar_panel.filter_selected.connect(self._on_sidebar_filter)
         self.sidebar_panel.changed.connect(self._library_changed)
@@ -96,59 +95,117 @@ class MainWindow(QMainWindow):
         self.show_editor()
 
     # ---------------------------------------------------------------- UI
-    def _build_capture_bar(self):
-        tb = QToolBar("Capture")
-        tb.setObjectName("CaptureBar")
-        tb.setMovable(False)
-        tb.setIconSize(QSize(20, 20))
-        tb.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        self.addToolBar(Qt.ToolBarArea.TopToolBarArea, tb)
-        self.capture_bar = tb
-        brand = QLabel("<b style='color:white;font-size:12pt'>Squibild</b>")
-        tb.addWidget(brand)
-        tb.addSeparator()
+    def _build_menu_bar(self):
+        """F7: Replace the upper capture toolbar with a clean menu bar + compact Capture ribbon button."""
+        self.capture_bar = None
+        mb = self.menuBar()
+        mb.clear()
 
-        pr_sc = self.settings.capture_shortcut or "Print"
-        self.act_region = tb.addAction(icon("region"), "Region", lambda: self.capture("region"))
-        self.act_region.setShortcut(QKeySequence(pr_sc))
-        self.act_region.setToolTip(f"Capture region ({pr_sc})")
-        for mode, label, sc in (("window", "Window", "Ctrl+Shift+W"),
-                                ("fullscreen", "Full Screen", "Ctrl+Shift+F")):
-            a = tb.addAction(icon(mode), label, lambda m=mode: self.capture(m))
-            a.setShortcut(QKeySequence(sc))
-            a.setToolTip(f"Capture {label.lower()} ({sc})")
-        tb.addAction(icon("open"), "Open Image", self.open_image_file)
-        tb.addWidget(QLabel(" Delay"))
-        self.delay_combo = QComboBox()
+        # Hidden compatibility combos for any callers reading delay_combo / profile_combo
+        self.delay_combo = QComboBox(self)
+        self.delay_combo.hide()
         for d in (0, 3, 5, 10):
             self.delay_combo.addItem(f"{d}s", d)
-        tb.addWidget(self.delay_combo)
-        tb.addWidget(QLabel(" Profile"))
-        self.profile_combo = QComboBox()
-        self.profile_combo.setMinimumWidth(185)
+        self.profile_combo = QComboBox(self)
+        self.profile_combo.hide()
+
+        # Capture menu
+        self.menu_capture = mb.addMenu("&Capture")
+        pr_sc = self.settings.capture_shortcut or "Print"
+        self.act_region = self.menu_capture.addAction(icon("region"), "Region", lambda: self.capture("region"))
+        self.act_region.setShortcut(QKeySequence(pr_sc))
+        self.act_region.setToolTip(f"Capture region ({pr_sc})")
+        self.act_window = self.menu_capture.addAction(icon("window"), "Window", lambda: self.capture("window"))
+        self.act_window.setShortcut(QKeySequence("Ctrl+Shift+W"))
+        self.act_fullscreen = self.menu_capture.addAction(
+            icon("fullscreen"), "Full Screen", lambda: self.capture("fullscreen"))
+        self.act_fullscreen.setShortcut(QKeySequence("Ctrl+Shift+F"))
+        self.act_capture_profile = self.menu_capture.addAction(
+            icon("region"), "Capture with Profile", self.capture_with_profile)
+        self.menu_capture.addSeparator()
+
+        self.menu_delay = self.menu_capture.addMenu("Delay")
+        delay_grp = QActionGroup(self)
+        delay_grp.setExclusive(True)
+        for idx, d in enumerate((0, 3, 5, 10)):
+            act = self.menu_delay.addAction(f"{d}s")
+            act.setCheckable(True)
+            act.setChecked(d == self._capture_delay)
+            act.triggered.connect(lambda _c=False, sec=d, i=idx: self._set_delay(sec, i))
+            delay_grp.addAction(act)
+
+        self.menu_profiles = self.menu_capture.addMenu("Profile")
         self._fill_profiles()
-        tb.addWidget(self.profile_combo)
-        tb.addAction(icon("region"), "Capture", self.capture_with_profile).setToolTip("Capture using the selected profile")
 
-        spacer = QWidget()
-        spacer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
-        tb.addWidget(spacer)
+        # File menu
+        self.menu_file = mb.addMenu("&File")
+        self.act_open = self.menu_file.addAction(icon("open"), "Open Image...", self.open_image_file)
+        self.act_open.setShortcut(QKeySequence.StandardKey.Open)
+        self.act_export = self.menu_file.addAction(icon("save"), "Export / Save...", self.editor.export_dialog)
+        self.menu_file.addSeparator()
+        self.act_quit = self.menu_file.addAction("Quit", QApplication.quit)
+        self.act_quit.setShortcut(QKeySequence.StandardKey.Quit)
 
+        # View menu
+        self.menu_view = mb.addMenu("&View")
         grp = QActionGroup(self)
-        self.act_editor = tb.addAction(icon("editor"), "Editor", self.show_editor)
-        self.act_library = tb.addAction(icon("library"), "Library", self.show_library)
+        self.act_editor = self.menu_view.addAction(icon("editor"), "Editor", self.show_editor)
+        self.act_library = self.menu_view.addAction(icon("library"), "Library", self.show_library)
         for a in (self.act_editor, self.act_library):
             a.setCheckable(True)
             grp.addAction(a)
-        tb.addAction("Settings", self.open_settings).setToolTip("Preferences: Print Screen shortcut, profiles, defaults")
-        self.act_about = tb.addAction("About", self.open_about)
-        self.act_about.setToolTip(f"About {APP_NAME}")
+        self.menu_view.addSeparator()
+        self.menu_view.addAction(icon("zoom_in"), "Zoom In", lambda: self.editor.view.zoom_by(1.25))
+        self.menu_view.addAction(icon("zoom_out"), "Zoom Out", lambda: self.editor.view.zoom_by(1 / 1.25))
+        self.menu_view.addAction(icon("fit"), "Fit to Window", self.editor.view.fit)
+        self.menu_view.addAction("Actual Size (100%)", lambda: self.editor.view.set_zoom(1.0))
+
+        # Settings menu
+        self.menu_settings = mb.addMenu("&Settings")
+        self.act_settings = self.menu_settings.addAction("Preferences...", self.open_settings)
+
+        # Help menu
+        self.menu_help = mb.addMenu("&Help")
+        self.act_about = self.menu_help.addAction(f"About {APP_NAME}", self.open_about)
+
+        # Wire the compact Capture button at the start of the editor's tool toolbar
+        cb = self.editor.capture_button
+        cb.clicked.connect(lambda: self.capture("region"))
+        cm = self.editor.capture_menu
+        cm.clear()
+        cm.addAction(icon("region"), f"Region ({pr_sc})", lambda: self.capture("region"))
+        cm.addAction(icon("window"), "Window (Ctrl+Shift+W)", lambda: self.capture("window"))
+        cm.addAction(icon("fullscreen"), "Full Screen (Ctrl+Shift+F)", lambda: self.capture("fullscreen"))
+        cm.addSeparator()
+        cm.addAction(icon("region"), "Capture with Profile", self.capture_with_profile)
+        cm.addAction(icon("open"), "Open Image...", self.open_image_file)
+
+    def _set_delay(self, sec: int, idx: int):
+        self._capture_delay = int(sec)
+        self.delay_combo.setCurrentIndex(idx)
 
     def _fill_profiles(self):
         self.profile_combo.clear()
-        for p in self.settings.profiles:
+        if hasattr(self, "menu_profiles"):
+            self.menu_profiles.clear()
+        prof_grp = QActionGroup(self)
+        prof_grp.setExclusive(True)
+        active = max(0, min(self.settings.active_profile, max(0, len(self.settings.profiles) - 1)))
+        self._active_profile_idx = active
+        for i, p in enumerate(self.settings.profiles):
             self.profile_combo.addItem(p.name)
-        self.profile_combo.setCurrentIndex(max(0, min(self.settings.active_profile, len(self.settings.profiles) - 1)))
+            if hasattr(self, "menu_profiles"):
+                act = self.menu_profiles.addAction(p.name)
+                act.setCheckable(True)
+                act.setChecked(i == active)
+                act.triggered.connect(lambda _c=False, idx=i: self._select_profile(idx))
+                prof_grp.addAction(act)
+        self.profile_combo.setCurrentIndex(active)
+
+    def _select_profile(self, idx: int):
+        self._active_profile_idx = idx
+        self.settings.active_profile = idx
+        self.profile_combo.setCurrentIndex(idx)
 
     def _tray_icon(self):
         self.tray_icon = None

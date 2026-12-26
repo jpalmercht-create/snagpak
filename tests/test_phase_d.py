@@ -58,10 +58,13 @@ def test_11_tool_hotkeys_defaults_labels_and_settings(qapp, tmp_path, monkeypatc
     ed.open_capture(cid)
 
     for k, expected in DEFAULT_TOOL_HOTKEYS.items():
+        assert ed._hotkey_badges[k].text() == expected
         if k == "effects":
-            assert expected in ed.effects_button.text()
+            assert f"({expected})" in ed.effects_button.toolTip()
+            assert "\n" not in ed.effects_button.text()
         else:
-            assert expected in ed.tool_actions[k].text()
+            assert f"({expected})" in ed.tool_actions[k].toolTip()
+            assert "\n" not in ed.tool_actions[k].text()
 
     assert ed.handle_single_key_hotkey("D")
     assert ed.scene.tool == "draw"

@@ -13,7 +13,7 @@ from .qt import (qt_exec, QBuffer, QByteArray, QEvent, QIODevice, QMimeData, QOb
 from .qt import (QBrush, QColor, QImage, QKeySequence, QPainter, QPainterPath, QPen,
                          QPixmap, QUndoCommand, QUndoStack)
 from .qt import (QApplication, QGraphicsItem, QGraphicsPixmapItem, QGraphicsPathItem, QGraphicsRectItem,
-                             QGraphicsScene, QGraphicsSimpleTextItem, QGraphicsView, QLineEdit,
+                             QFrame, QGraphicsScene, QGraphicsSimpleTextItem, QGraphicsTextItem, QGraphicsView, QHBoxLayout, QLineEdit, QToolButton,
                              QMenu, QMessageBox, QStyleOptionGraphicsItem, QWidget)
 
 from . import effects
@@ -2165,6 +2165,91 @@ def _app_click_dispatcher():
     return _APP_CLICK_DISPATCHER
 
 
+class ZoomOverlayWidget(QFrame):
+    """F8: Compact dedicated zoom controls (-, editable %, +, Fit) anchored at bottom-right of CanvasView."""
+
+    def __init__(self, view: "CanvasView"):
+        super().__init__(view)
+        self._view = view
+        self.setObjectName("ZoomOverlay")
+        self.setStyleSheet("""
+            QFrame#ZoomOverlay {
+                background: rgba(32, 33, 36, 220);
+                border: 1px solid rgba(255, 255, 255, 45);
+                border-radius: 6px;
+            }
+            QFrame#ZoomOverlay QToolButton {
+                color: #f1f3f4;
+                background: transparent;
+                border: none;
+                border-radius: 4px;
+                padding: 2px 6px;
+                font-weight: bold;
+                font-size: 11px;
+                min-width: 22px;
+                min-height: 22px;
+            }
+            QFrame#ZoomOverlay QToolButton:hover {
+                background: rgba(255, 255, 255, 38);
+            }
+            QFrame#ZoomOverlay QLineEdit {
+                color: #ffffff;
+                background: rgba(255, 255, 255, 22);
+                border: 1px solid rgba(255, 255, 255, 50);
+                border-radius: 4px;
+                padding: 1px 3px;
+                font-size: 11px;
+                font-weight: bold;
+            }
+        """)
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(4, 3, 4, 3)
+        lay.setSpacing(2)
+
+        self.zoom_out_btn = QToolButton(self)
+        self.zoom_out_btn.setText("−")
+        self.zoom_out_btn.setToolTip("Zoom out")
+        self.zoom_out_btn.clicked.connect(lambda: self._view.zoom_by(1 / 1.25))
+        lay.addWidget(self.zoom_out_btn)
+
+        self.zoom_edit = QLineEdit("100%", self)
+        self.zoom_edit.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.zoom_edit.setFixedWidth(54)
+        self.zoom_edit.setToolTip("Type a zoom percentage (e.g. 200) and press Enter")
+        self.zoom_edit.returnPressed.connect(self._apply_typed_zoom)
+        lay.addWidget(self.zoom_edit)
+
+        self.zoom_in_btn = QToolButton(self)
+        self.zoom_in_btn.setText("+")
+        self.zoom_in_btn.setToolTip("Zoom in")
+        self.zoom_in_btn.clicked.connect(lambda: self._view.zoom_by(1.25))
+        lay.addWidget(self.zoom_in_btn)
+
+        self.fit_btn = QToolButton(self)
+        self.fit_btn.setText("Fit")
+        self.fit_btn.setToolTip("Fit canvas to window")
+        self.fit_btn.clicked.connect(self._view.fit)
+        lay.addWidget(self.fit_btn)
+
+        self.adjustSize()
+
+    def set_zoom_value(self, z: float) -> None:
+        if not self.zoom_edit.hasFocus():
+            self.zoom_edit.setText(f"{z * 100:.0f}%")
+
+    def _apply_typed_zoom(self) -> None:
+        txt = self.zoom_edit.text().strip().rstrip("%").strip()
+        try:
+            pct = float(txt)
+        except ValueError:
+            self.zoom_edit.setText(f"{self._view.zoom() * 100:.0f}%")
+            return
+        pct = max(5.0, min(6400.0, pct))
+        self._view.set_zoom(pct / 100.0)
+        self.zoom_edit.clearFocus()
+        self.zoom_edit.setText(f"{self._view.zoom() * 100:.0f}%")
+
+
 class CanvasView(QGraphicsView):
     zoom_changed = pyqtSignal(float)
 
@@ -2209,8 +2294,35 @@ class CanvasView(QGraphicsView):
         self._inline_uid: str | None = None
         self._popup_hidden_for_drag: bool = False
         self._cursor_scene_pos: QPointF | None = None
+        self.zoom_overlay = ZoomOverlayWidget(self)
+        self.zoom_changed.connect(self.zoom_overlay.set_zoom_value)
+        self.zoom_overlay.show()
+        self._position_zoom_overlay()
         if scene is not None:
             self.setScene(scene)
+
+    def _position_zoom_overlay(self) -> None:
+        ov = getattr(self, "zoom_overlay", None)
+        if ov is None:
+            return
+        ov.adjustSize()
+        vbar = self.verticalScrollBar()
+        hbar = self.horizontalScrollBar()
+        vw = vbar.width() if vbar is not None and vbar.isVisible() else 0
+        hh = hbar.height() if hbar is not None and hbar.isVisible() else 0
+        margin = 10
+        x = max(margin, self.width() - ov.width() - vw - margin)
+        y = max(margin, self.height() - ov.height() - hh - margin)
+        ov.move(x, y)
+        ov.raise_()
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self._position_zoom_overlay()
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        self._position_zoom_overlay()
 
     def zoom(self) -> float:
         return self.transform().m11()
