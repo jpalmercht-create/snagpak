@@ -182,6 +182,10 @@ class EnhanceDialog(QDialog):
         sr.addWidget(self.strength_label)
         lay.addLayout(sr)
 
+        self.keep_size_check = QCheckBox("Keep original size (upscale then downscale for cleaner detail)")
+        self.keep_size_check.setChecked(False)
+        lay.addWidget(self.keep_size_check)
+
         # Live Before / After preview
         prev_row = QHBoxLayout()
         self.before_lbl = QLabel()
@@ -219,6 +223,7 @@ class EnhanceDialog(QDialog):
         self.strength_slider.valueChanged.connect(self._update_preview)
         self.scale_combo.currentIndexChanged.connect(self._update_preview)
         self.mode_combo.currentIndexChanged.connect(self._update_preview)
+        self.keep_size_check.toggled.connect(self._update_preview)
         self._update_preview()
 
     def scale_factor(self) -> int:
@@ -229,6 +234,9 @@ class EnhanceDialog(QDialog):
 
     def mode(self) -> str:
         return str(self.mode_combo.currentData() or "lanczos")
+
+    def keep_original_size(self) -> bool:
+        return bool(self.keep_size_check.isChecked())
 
     def _update_preview(self):
         st = self.strength()
@@ -241,7 +249,10 @@ class EnhanceDialog(QDialog):
             200, 150, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.FastTransformation)
         self.before_lbl.setPixmap(before_pm)
         # Always preview fast Lanczos live while dragging; AI runs on Apply if chosen
-        out, _ = effects.enhance_upscale(crop, scale=self.scale_factor(), strength=st, mode="lanczos")
+        out, _ = effects.enhance_upscale(
+            crop, scale=self.scale_factor(), strength=st, mode="lanczos",
+            keep_original_size=self.keep_original_size(),
+        )
         after_pm = QPixmap.fromImage(out).scaled(
             200, 150, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
         self.after_lbl.setPixmap(after_pm)
@@ -2841,16 +2852,124 @@ class EditorWidget(QWidget):
             lambda v: {"opacity": v["pct"] / 100.0},
         )
 
+    def _run_enhance_async(self, src: QImage, *, scale: int, strength: int,
+                           mode: str, realesrgan_bin: str, keep_original_size: bool):
+        """F3: Run Enhance off the GUI thread with cancelable progress and crash-proof fallback."""
+        from PyQt6.QtCore import QThread, pyqtSignal
+        from PyQt6.QtWidgets import QProgressDialog
+
+        class _EnhanceWorker(QThread):
+            finished_result = pyqtSignal(object, object)
+
+            def __init__(self, image, parent=None):
+                super().__init__(parent)
+                self._img = QImage(image)
+                self._cancelled = False
+
+            def request_cancel(self):
+                self._cancelled = True
+
+            def run(self):
+                try:
+                    out, _off, info = effects.enhance_upscale_detailed(
+                        self._img,
+                        scale=scale,
+                        strength=strength,
+                        mode=mode,
+                        realesrgan_bin=realesrgan_bin,
+                        keep_original_size=keep_original_size,
+                        timeout=90.0,
+                        cancel_check=lambda: self._cancelled,
+                    )
+                    self.finished_result.emit(out, info)
+                except Exception as exc:
+                    self.finished_result.emit(
+                        None,
+                        {"used_ai": False, "cancelled": False,
+                         "fallback_reason": f"Enhance failed safely: {exc}"},
+                    )
+
+        prog = QProgressDialog("Enhancing image...", "Cancel", 0, 0, self)
+        prog.setWindowTitle("Enhance / Upscale")
+        prog.setWindowModality(Qt.WindowModality.WindowModal)
+        prog.setMinimumDuration(0)
+
+        holder: dict = {"img": None, "info": {"cancelled": True}}
+        worker = _EnhanceWorker(src, self)
+
+        def _done(out_img, info):
+            holder["img"] = out_img
+            holder["info"] = info or {}
+            prog.accept()
+
+        worker.finished_result.connect(_done)
+        prog.canceled.connect(worker.request_cancel)
+        worker.start()
+        qt_exec(prog)
+        worker.wait(5000)
+        return holder["img"], holder["info"]
+
     def _enhance_effect(self):
         if not self.scene:
             return
         sel = self.scene.selected_annotations()
-        src = sel[0]._render_to_image()[0] if len(sel) == 1 else self.scene.base_image
+        single_item = sel[0] if len(sel) == 1 else None
+        src = single_item._render_to_image()[0] if single_item is not None else self.scene.base_image
         esrgan = getattr(self.settings, "realesrgan_path", "")
         d = EnhanceDialog(src, realesrgan_path=esrgan, parent=self)
-        if qt_exec(d) == QDialog.DialogCode.Accepted:
-            self.apply_effect("enhance", scale=d.scale_factor(), strength=d.strength(),
-                              mode=d.mode(), realesrgan_bin=esrgan)
+        if qt_exec(d) != QDialog.DialogCode.Accepted:
+            return
+        scale = d.scale_factor()
+        strength = d.strength()
+        mode = d.mode()
+        keep_orig = d.keep_original_size()
+
+        if mode in ("ai", "auto") and effects.find_realesrgan(esrgan):
+            out_img, info = self._run_enhance_async(
+                src, scale=scale, strength=strength, mode=mode,
+                realesrgan_bin=esrgan, keep_original_size=keep_orig,
+            )
+            if info.get("cancelled"):
+                self.status.emit("Enhance cancelled")
+                return
+            if out_img is None or out_img.isNull():
+                QMessageBox.warning(self, "Enhance", info.get("fallback_reason") or "Enhance failed.")
+                return
+            sc = self.scene
+            if single_item is not None:
+                if isinstance(single_item, ImageItem):
+                    import base64
+                    from .qt import QBuffer, QByteArray, QIODevice
+                    ba = QByteArray()
+                    buf = QBuffer(ba)
+                    buf.open(QIODevice.OpenModeFlag.WriteOnly)
+                    out_img.save(buf, "PNG")
+                    b64 = base64.b64encode(bytes(ba)).decode("ascii")
+                    sc.update_items(
+                        [single_item], "Enhance",
+                        image_b64=b64,
+                        rect=[0.0, 0.0, float(out_img.width()), float(out_img.height())],
+                    )
+                else:
+                    self.apply_effect("enhance", scale=scale, strength=strength,
+                                      mode="lanczos", keep_original_size=keep_orig)
+            else:
+                before = sc.snapshot()
+                sc._push_shifted(before, out_img, 0, 0, "Enhance")
+                self.view.fit()
+            note = info.get("fallback_reason")
+            if note:
+                self.status.emit(note)
+                QMessageBox.information(self, "Enhance", note)
+            else:
+                self.status.emit(
+                    f"Enhanced ({'AI' if info.get('used_ai') else 'Fast'} {scale}x"
+                    f"{', kept original size' if keep_orig else ''})"
+                )
+        else:
+            self.apply_effect("enhance", scale=scale, strength=strength,
+                              mode="lanczos", realesrgan_bin=esrgan,
+                              keep_original_size=keep_orig)
 
     def canvas_size_dialog(self):
         if not self.scene:

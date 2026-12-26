@@ -88,3 +88,70 @@ def test_f2_expand_canvas_button_click_adds_100px_each_side(qapp, tmp_path):
     assert ed.scene.base_image.width() == 600
     assert ed.scene.base_image.height() == 550
     ed.shutdown()
+
+
+def test_f3_enhance_crash_proof_fallback_and_tile_flag(qapp, tmp_path):
+    """F3: Crashing/failing Real-ESRGAN binary falls back safely to Fast mode with clear reason; -t 128 is passed."""
+    from squibild import effects
+
+    cmd = effects.build_realesrgan_cmd("/bin/fake-esrgan", "/tmp/in.png", "/tmp/out.png", 4, models_dir="/tmp/m")
+    assert "-t" in cmd
+    assert cmd[cmd.index("-t") + 1] == "128"
+
+    # Fake crashing binary (exits with code 139 like SIGSEGV)
+    bad_bin = tmp_path / "realesrgan-ncnn-vulkan"
+    bad_bin.write_text("#!/bin/sh\necho 'vkQueueSubmit failed' >&2\nexit 139\n")
+    bad_bin.chmod(0o755)
+
+    img = _make_img(80, 60, "#336699")
+    out, _off, info = effects.enhance_upscale_detailed(
+        img, scale=2, strength=70, mode="ai", realesrgan_bin=str(bad_bin), timeout=5.0,
+    )
+    assert not out.isNull()
+    assert out.width() == 160 and out.height() == 120
+    assert info["used_ai"] is False
+    assert "vkQueueSubmit failed" in info["fallback_reason"] or "fell back" in info["fallback_reason"]
+
+    # Output size cap prevents absurd allocations
+    tw, th = effects._capped_target_size(4000, 3000, 4)
+    assert tw <= effects.MAX_ENHANCE_DIM and th <= effects.MAX_ENHANCE_DIM
+    assert tw * th <= effects.MAX_ENHANCE_PIXELS
+
+
+def test_f3_global_excepthook_logs_without_crashing(tmp_path, monkeypatch):
+    """F3: install_excepthook catches uncaught exceptions and writes to crash.log."""
+    import sys
+    from squibild.app import install_excepthook
+
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    orig = sys.excepthook
+    try:
+        install_excepthook()
+        try:
+            raise RuntimeError("boom-test-501")
+        except RuntimeError:
+            sys.excepthook(*sys.exc_info())
+        log_file = tmp_path / "squibild" / "crash.log"
+        assert log_file.is_file()
+        assert "boom-test-501" in log_file.read_text(encoding="utf-8")
+    finally:
+        sys.excepthook = orig
+
+
+def test_f4_enhance_keep_original_size(qapp):
+    """F4: EnhanceDialog exposes Keep original size checkbox; keep_original_size returns original dims."""
+    from squibild import effects
+    from squibild.editor import EnhanceDialog
+
+    img = _make_img(120, 90, "#228855")
+    d = EnhanceDialog(img)
+    assert hasattr(d, "keep_size_check")
+    assert d.keep_original_size() is False
+    d.keep_size_check.setChecked(True)
+    assert d.keep_original_size() is True
+
+    out_same, _ = effects.enhance_upscale(img, scale=4, strength=80, mode="lanczos", keep_original_size=True)
+    assert out_same.width() == 120 and out_same.height() == 90
+
+    out_big, _ = effects.enhance_upscale(img, scale=2, strength=80, mode="lanczos", keep_original_size=False)
+    assert out_big.width() == 240 and out_big.height() == 180

@@ -661,53 +661,174 @@ def realesrgan_models_dir(exe_path: str) -> str | None:
     return str(d) if d.is_dir() else None
 
 
-def enhance_upscale(img: QImage, scale: int = 2, strength: int = 60,
-                    mode: str = "auto", realesrgan_bin: str = "") -> tuple[QImage, QPoint]:
-    """#19: Upscale (2x or 4x) with bundled offline Real-ESRGAN AI when available and Vulkan
-    is present, automatically falling back to Lanczos + detail sharpening."""
+MAX_ENHANCE_DIM = 8192
+MAX_ENHANCE_PIXELS = 24_000_000
+
+
+def _capped_target_size(w: int, h: int, scale: int) -> tuple[int, int]:
+    """Compute safe upscale target dimensions capped to prevent OOM / huge QImage crashes."""
+    tw, th = max(1, int(w) * scale), max(1, int(h) * scale)
+    factor = 1.0
+    if tw > MAX_ENHANCE_DIM or th > MAX_ENHANCE_DIM:
+        factor = min(factor, MAX_ENHANCE_DIM / max(tw, th))
+    if tw * th > MAX_ENHANCE_PIXELS:
+        factor = min(factor, (MAX_ENHANCE_PIXELS / float(tw * th)) ** 0.5)
+    if factor < 1.0:
+        tw = max(1, int(tw * factor))
+        th = max(1, int(th * factor))
+    return tw, th
+
+
+def build_realesrgan_cmd(exe: str, in_path: str, out_path: str, scale: int,
+                         models_dir: str | None = None, tile_size: int = 128,
+                         gpu_id: str | None = None) -> list[str]:
+    """Build a safe realesrgan-ncnn-vulkan CLI invocation with small tiles for iGPUs."""
+    import os
+    sc = 4 if int(scale) >= 4 else 2
+    model_name = "realesr-animevideov3" if sc == 2 else "realesrgan-x4plus"
+    env_tile = os.environ.get("SQUIBILD_REALESRGAN_TILE", "").strip()
+    if env_tile.isdigit() and int(env_tile) >= 32:
+        tile = int(env_tile)
+    else:
+        tile = max(32, int(tile_size))
+    cmd = [exe, "-i", str(in_path), "-o", str(out_path), "-s", str(sc),
+           "-n", model_name, "-t", str(tile)]
+    if models_dir:
+        cmd.extend(["-m", str(models_dir)])
+    env_gpu = gpu_id if gpu_id is not None else os.environ.get("SQUIBILD_REALESRGAN_GPU", "").strip()
+    if env_gpu:
+        cmd.extend(["-g", str(env_gpu)])
+    return cmd
+
+
+def enhance_upscale_detailed(
+    img: QImage,
+    scale: int = 2,
+    strength: int = 60,
+    mode: str = "auto",
+    realesrgan_bin: str = "",
+    keep_original_size: bool = False,
+    timeout: float = 90.0,
+    cancel_check=None,
+) -> tuple[QImage, QPoint, dict]:
+    """F3/F4: Crash-proof upscale (2x or 4x) with bundled offline Real-ESRGAN AI when available,
+    small iGPU tiles, output-size cap, timeout & cancellation, optional keep_original_size
+    downscale, and automatic fallback to fast Lanczos + detail sharpening."""
+    import subprocess
+    import tempfile
+    import time
+    from pathlib import Path
+
     sc = 4 if int(scale) >= 4 else 2
     st = max(0, min(100, int(strength)))
     pil = qimage_to_pil(img)
-    target_size = (max(1, pil.width * sc), max(1, pil.height * sc))
+    orig_size = (max(1, pil.width), max(1, pil.height))
+    target_size = _capped_target_size(pil.width, pil.height, sc)
+    # Keep AI input size reasonable so output stays within cap
+    ai_in = pil
+    if pil.width * sc > target_size[0] or pil.height * sc > target_size[1]:
+        in_w = max(1, int(round(target_size[0] / sc)))
+        in_h = max(1, int(round(target_size[1] / sc)))
+        ai_in = pil.resize((in_w, in_h), Image.Resampling.LANCZOS)
+
     lanczos = pil.resize(target_size, Image.Resampling.LANCZOS)
+    info: dict = {
+        "used_ai": False,
+        "cancelled": False,
+        "fallback_reason": "",
+        "keep_original_size": bool(keep_original_size),
+        "target_size": orig_size if keep_original_size else target_size,
+    }
 
     ai_img = None
     exe = find_realesrgan(realesrgan_bin) if mode in ("auto", "ai") else None
+    if mode == "ai" and exe is None:
+        info["fallback_reason"] = "Real-ESRGAN binary not found; used Fast mode instead."
+
     if exe is not None:
-        import subprocess
-        import tempfile
-        from pathlib import Path
+        proc = None
         try:
             models = realesrgan_models_dir(exe)
-            # Pick native x2 model (realesr-animevideov3) for 2x, realesrgan-x4plus for 4x
-            model_name = "realesr-animevideov3" if sc == 2 else "realesrgan-x4plus"
             with tempfile.TemporaryDirectory(prefix="squibild-esrgan-") as td:
                 in_p = Path(td) / "in.png"
                 out_p = Path(td) / "out.png"
-                pil.save(in_p, "PNG")
-                cmd = [exe, "-i", str(in_p), "-o", str(out_p), "-s", str(sc), "-n", model_name]
-                if models:
-                    cmd.extend(["-m", models])
-                res = subprocess.run(cmd, capture_output=True, timeout=120, check=False)
-                if res.returncode == 0 and out_p.exists():
-                    ai_img = Image.open(out_p).convert("RGBA")
-                    if ai_img.size != target_size:
-                        ai_img = ai_img.resize(target_size, Image.Resampling.LANCZOS)
-        except Exception:
+                ai_in.save(in_p, "PNG")
+                cmd = build_realesrgan_cmd(exe, str(in_p), str(out_p), sc, models_dir=models)
+                proc = subprocess.Popen(
+                    cmd,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                )
+                deadline = time.monotonic() + max(1.0, float(timeout))
+                while proc.poll() is None:
+                    if callable(cancel_check) and cancel_check():
+                        proc.terminate()
+                        try:
+                            proc.wait(timeout=2.0)
+                        except Exception:
+                            proc.kill()
+                        info["cancelled"] = True
+                        return QImage(img), QPoint(0, 0), info
+                    if time.monotonic() > deadline:
+                        proc.terminate()
+                        try:
+                            proc.wait(timeout=2.0)
+                        except Exception:
+                            proc.kill()
+                        info["fallback_reason"] = f"AI Enhance timed out after {int(timeout)}s; fell back to Fast mode."
+                        proc = None
+                        break
+                    time.sleep(0.05)
+
+                if proc is not None:
+                    _out, err = proc.communicate(timeout=5.0)
+                    if proc.returncode == 0 and out_p.is_file() and out_p.stat().st_size > 0:
+                        with Image.open(out_p) as opened:
+                            ai_img = opened.convert("RGBA")
+                        if ai_img.size != target_size:
+                            ai_img = ai_img.resize(target_size, Image.Resampling.LANCZOS)
+                        info["used_ai"] = True
+                    else:
+                        err_txt = (err or b"").decode("utf-8", errors="replace").strip().splitlines()
+                        hint = err_txt[-1][:140] if err_txt else f"exit code {proc.returncode}"
+                        info["fallback_reason"] = f"AI Enhance failed ({hint}); fell back to Fast mode."
+        except Exception as exc:
+            if proc is not None and proc.poll() is None:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
             ai_img = None
+            info["fallback_reason"] = f"AI Enhance error ({type(exc).__name__}: {exc}); fell back to Fast mode."
 
     if ai_img is not None:
-        blended = Image.blend(lanczos, ai_img, st / 100.0)
-        return pil_to_qimage(blended), QPoint(0, 0)
+        result_pil = Image.blend(lanczos, ai_img, st / 100.0)
+    else:
+        # Fast built-in Lanczos + adaptive detail sharpening (alpha preserved)
+        r, g, b, a = lanczos.split()
+        rgb = Image.merge("RGB", (r, g, b))
+        if st > 0:
+            pct = int(round(st * 3.0))
+            rgb = rgb.filter(ImageFilter.UnsharpMask(radius=1.4, percent=pct, threshold=2))
+        nr, ng, nb = rgb.split()
+        result_pil = Image.merge("RGBA", (nr, ng, nb, a))
 
-    # Fast built-in Lanczos + adaptive detail sharpening (alpha preserved)
-    r, g, b, a = lanczos.split()
-    rgb = Image.merge("RGB", (r, g, b))
-    if st > 0:
-        pct = int(round(st * 3.0))
-        rgb = rgb.filter(ImageFilter.UnsharpMask(radius=1.4, percent=pct, threshold=2))
-    nr, ng, nb = rgb.split()
-    return pil_to_qimage(Image.merge("RGBA", (nr, ng, nb, a))), QPoint(0, 0)
+    if keep_original_size and result_pil.size != orig_size:
+        result_pil = result_pil.resize(orig_size, Image.Resampling.LANCZOS)
+
+    return pil_to_qimage(result_pil), QPoint(0, 0), info
+
+
+def enhance_upscale(img: QImage, scale: int = 2, strength: int = 60,
+                    mode: str = "auto", realesrgan_bin: str = "",
+                    keep_original_size: bool = False) -> tuple[QImage, QPoint]:
+    """#19/F3/F4: Upscale (2x or 4x) with bundled offline Real-ESRGAN AI when available and
+    Vulkan is present, automatically falling back to Lanczos + detail sharpening."""
+    out, offset, _info = enhance_upscale_detailed(
+        img, scale=scale, strength=strength, mode=mode,
+        realesrgan_bin=realesrgan_bin, keep_original_size=keep_original_size,
+    )
+    return out, offset
 
 
 EFFECTS = {

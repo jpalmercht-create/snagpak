@@ -10,6 +10,45 @@ from .qt import QApplication, QTimer, enable_high_dpi_scaling, qt_exec, set_desk
 from . import APP_NAME, __version__
 
 
+
+def install_excepthook() -> None:
+    """F3: Log uncaught exceptions and show an error dialog instead of killing the app."""
+    import traceback
+    from pathlib import Path
+
+    def _hook(exc_type, exc_value, exc_tb):
+        if issubclass(exc_type, KeyboardInterrupt):
+            sys.__excepthook__(exc_type, exc_value, exc_tb)
+            return
+        tb_text = "".join(traceback.format_exception(exc_type, exc_value, exc_tb))
+        try:
+            sys.stderr.write(tb_text)
+            sys.stderr.flush()
+        except Exception:
+            pass
+        try:
+            log_dir = Path(os.environ.get("XDG_DATA_HOME", str(Path.home() / ".local" / "share"))) / "squibild"
+            log_dir.mkdir(parents=True, exist_ok=True)
+            with (log_dir / "crash.log").open("a", encoding="utf-8") as fh:
+                fh.write("\n--- Uncaught exception ---\n")
+                fh.write(tb_text)
+        except Exception:
+            pass
+        try:
+            app = QApplication.instance()
+            if app is not None and app.platformName() != "offscreen" and "pytest" not in sys.modules:
+                from .qt import QMessageBox
+                QMessageBox.critical(
+                    None,
+                    f"{APP_NAME} Error",
+                    f"An unexpected error occurred and was logged:\n\n{exc_type.__name__}: {exc_value}",
+                )
+        except Exception:
+            pass
+
+    sys.excepthook = _hook
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="squibild", description="Screen capture + annotation + library")
     ap.add_argument("--capture", choices=["region", "window", "fullscreen"], help="capture immediately")
@@ -30,6 +69,7 @@ def main(argv=None) -> int:
             ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("JosephPalmer.Squibild")
         except Exception:
             pass
+    install_excepthook()
     enable_high_dpi_scaling()
     app = QApplication.instance() or QApplication([sys.argv[0], *qt_args])
     app.setApplicationName("squibild")
