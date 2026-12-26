@@ -1,2 +1,3 @@
+# Squibild development dependencies
 -r requirements.txt
 pytest>=7
