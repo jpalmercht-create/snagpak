@@ -2525,9 +2525,12 @@ class EditorWidget(QWidget):
 
     def _sync_bar_from_item(self, it):
         """Show the selected element's current settings in the editor bar."""
+        k = it.kind
+        if k == "image":
+            self._sync_insert_controls()
+            return
         d = it.to_dict()
         df = {}
-        k = it.kind
         if k == "step":
             df = {"step_shape": it.step_shape, "step_fill": d["fill"], "step_border_color": d["stroke"],
                   "step_border_width": d["width"], "step_font_family": d["font_family"],
@@ -2699,6 +2702,9 @@ class EditorWidget(QWidget):
     def save_current(self):
         sc, cid = self.scene, self.current_id
         if sc is None or cid is None or sc.undo_stack.isClean() or not self.library.exists(cid):
+            return
+        if sc.is_interacting():
+            self._autosave.start()
             return
         self.library.update_capture(cid, image=sc.base_image, elements=sc.elements(),
                                     thumbnail=sc.render_composite())

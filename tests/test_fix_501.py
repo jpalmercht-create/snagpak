@@ -155,3 +155,60 @@ def test_f4_enhance_keep_original_size(qapp):
 
     out_big, _ = effects.enhance_upscale(img, scale=2, strength=80, mode="lanczos", keep_original_size=False)
     assert out_big.width() == 240 and out_big.height() == 180
+
+
+def test_f5_nudge_and_lifted_drag_fast_and_no_top_left_jump(qapp, tmp_path):
+    """F5: Arrow-nudging a lifted image is fast (no PNG re-encode per nudge) and autosave mid-drag never jumps to (0,0)."""
+    import time
+    from squibild.qt import QRectF
+
+    lib = Library(tmp_path / "lib")
+    cid = lib.add_capture(_make_img(600, 400, "#4477aa"))
+    ed = EditorWidget(lib, Settings())
+    ed.open_capture(cid)
+    sc = ed.scene
+    view = ed.view
+    view.resize(800, 600)
+    view.show()
+    qapp.processEvents()
+
+    sc.set_marquee(QRectF(120, 80, 260, 180))
+    vp = view.viewport()
+    start_scene = QPointF(200, 150)
+    mid_scene = QPointF(300, 210)
+    end_scene = QPointF(340, 240)
+
+    p1 = view.mapFromScene(start_scene)
+    p2 = view.mapFromScene(mid_scene)
+    p3 = view.mapFromScene(end_scene)
+
+    QTest.mousePress(vp, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, p1)
+    QTest.mouseMove(vp, p2)
+    assert sc.is_interacting()
+    # Simulate autosave firing mid-drag — must defer, NOT destroy/reset the dragged piece!
+    ed.save_current()
+    assert sc._lifted_drag_item is not None
+    QTest.mouseMove(vp, p3)
+    QTest.mouseRelease(vp, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, p3)
+    qapp.processEvents()
+
+    sel = sc.selected_annotations()
+    assert len(sel) == 1
+    lifted = sel[0]
+    # Moved by ~(+140, +90) from (120, 80) -> ~(260, 170), definitely NOT (0, 0)!
+    assert lifted.pos().x() > 200 and lifted.pos().y() > 130
+
+    # Rapid arrow-key nudging (25 nudges) must be fast (< 0.5s) and move exact 25 px
+    x0, y0 = lifted.pos().x(), lifted.pos().y()
+    t0 = time.monotonic()
+    for _ in range(25):
+        sc.move_items([lifted], 1, 0)
+    elapsed = time.monotonic() - t0
+    assert elapsed < 0.5, f"Nudge too slow: {elapsed:.3f}s"
+    assert abs(lifted.pos().x() - (x0 + 25)) < 0.01
+    assert abs(lifted.pos().y() - y0) < 0.01
+
+    # Undo coalesces the nudges cleanly back to (x0, y0)
+    sc.undo_stack.undo()
+    assert abs(lifted.pos().x() - x0) < 0.01
+    ed.shutdown()

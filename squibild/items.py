@@ -1547,6 +1547,7 @@ class ImageItem(RectItem):
         self.lock_aspect = False
         self.pasted = False
         self._tint_cache: tuple[str, QImage] | None = None
+        self._b64_cache: tuple[int, str] | None = None
 
     # ---- v3.4 image properties -----------------------------------------
     @property
@@ -1563,11 +1564,17 @@ class ImageItem(RectItem):
 
     def geometry(self):
         d = super().geometry()
-        ba = QByteArray()
-        buf = QBuffer(ba)
-        buf.open(QIODevice.OpenModeFlag.WriteOnly)
-        self._image.save(buf, "PNG")
-        d["image_b64"] = base64.b64encode(bytes(ba)).decode("ascii")
+        ck = int(self._image.cacheKey())
+        if self._b64_cache is not None and self._b64_cache[0] == ck:
+            d["image_b64"] = self._b64_cache[1]
+        else:
+            ba = QByteArray()
+            buf = QBuffer(ba)
+            buf.open(QIODevice.OpenModeFlag.WriteOnly)
+            self._image.save(buf, "PNG")
+            b64 = base64.b64encode(bytes(ba)).decode("ascii")
+            self._b64_cache = (ck, b64)
+            d["image_b64"] = b64
         d["tint_color"] = self.tint_color
         d["opacity_pct"] = int(round(self.opacity_value * 100))
         d["stamp_id"] = self.stamp_id
@@ -1579,11 +1586,14 @@ class ImageItem(RectItem):
     def set_geometry(self, d):
         super().set_geometry(d)
         if "image_b64" in d:
-            raw = base64.b64decode(d["image_b64"])
-            img = QImage()
-            img.loadFromData(raw, "PNG")
-            self._image = effects.to_argb(img)
-            self._tint_cache = None
+            b64 = d["image_b64"]
+            if not (self._b64_cache is not None and self._b64_cache[1] == b64):
+                raw = base64.b64decode(b64)
+                img = QImage()
+                img.loadFromData(raw, "PNG")
+                self._image = effects.to_argb(img)
+                self._b64_cache = (int(self._image.cacheKey()), b64)
+                self._tint_cache = None
         if "tint_color" in d:
             tc = d["tint_color"]
             self.tint_color = str(tc) if tc else None

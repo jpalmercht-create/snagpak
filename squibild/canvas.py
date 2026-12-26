@@ -123,6 +123,48 @@ class RemoveItemsCommand(AddItemsCommand):
         AddItemsCommand.redo(self)
 
 
+class MoveItemsCommand(QUndoCommand):
+    """F5: Lightweight position-only undo command (no PNG/dict re-encoding, coalesces nudges)."""
+
+    MERGE_ID = 1001
+
+    def __init__(self, scene, moves: list[tuple[str, tuple[float, float], tuple[float, float]]],
+                 text: str = "Move", already_applied: bool = False, mergeable: bool = False):
+        super().__init__(text)
+        self.scene = scene
+        self.moves = list(moves)  # [(uid, (old_x, old_y), (new_x, new_y)), ...]
+        self._skip = already_applied
+        self._mergeable = mergeable
+
+    def id(self) -> int:
+        return self.MERGE_ID if self._mergeable else -1
+
+    def mergeWith(self, other: QUndoCommand) -> bool:
+        if not self._mergeable or not isinstance(other, MoveItemsCommand) or not other._mergeable:
+            return False
+        if [m[0] for m in self.moves] != [m[0] for m in other.moves]:
+            return False
+        self.moves = [(m1[0], m1[1], m2[2]) for m1, m2 in zip(self.moves, other.moves)]
+        return True
+
+    def redo(self):
+        if self._skip:
+            self._skip = False
+            return
+        for uid, _old, (nx, ny) in self.moves:
+            it = self.scene.item_by_uid(uid)
+            if it is not None:
+                it.setPos(nx, ny)
+        self.scene.document_changed.emit()
+
+    def undo(self):
+        for uid, (ox, oy), _new in self.moves:
+            it = self.scene.item_by_uid(uid)
+            if it is not None:
+                it.setPos(ox, oy)
+        self.scene.document_changed.emit()
+
+
 class ItemsStateCommand(QUndoCommand):
     """Move / resize / restyle / text edit / per-item effects (by uid)."""
 
@@ -609,6 +651,7 @@ class CanvasScene(QGraphicsScene):
         self._dragging_canvas_handle: CanvasHandle | None = None
         self._lifted_drag_item: ImageItem | None = None
         self._lifted_drag_offset: QPointF = QPointF()
+        self._lifted_drag_start_pos: tuple[float, float] | None = None
         self._dragging_item: bool = False
         self._edge_highlight = QGraphicsPathItem()
         ep = QPen(QColor("#1a73e8"), 3.0)
@@ -633,6 +676,17 @@ class CanvasScene(QGraphicsScene):
 
     def on_item_hover_leave(self, item: AnnotationItem):
         self.item_hovered.emit(None)
+
+    def is_interacting(self) -> bool:
+        """F5: True while a drag, resize, draw, or marquee gesture is in progress."""
+        return bool(
+            self._dragging_item
+            or self._lifted_drag_item is not None
+            or self._dragging_canvas_handle is not None
+            or self._creating is not None
+            or self._marquee_start is not None
+            or self._raster_before is not None
+        )
 
     # ---------------------------------------------------------- queries
     def doc_rect(self) -> QRectF:
@@ -738,6 +792,7 @@ class CanvasScene(QGraphicsScene):
         n = self.undo_stack.count()
         if n == 0:
             return [self.snapshot()], 0
+        sel_uids = [i.uid for i in self.selected_annotations()]
         orig_idx = self.undo_stack.index()
         start_idx = max(0, n - max_steps)
         snaps: list[dict] = []
@@ -748,6 +803,10 @@ class CanvasScene(QGraphicsScene):
                 self.undo_stack.setIndex(i)
                 snaps.append(self.snapshot())
             self.undo_stack.setIndex(orig_idx)
+            for uid in sel_uids:
+                it = self.item_by_uid(uid)
+                if it is not None:
+                    it.setSelected(True)
         finally:
             self.undo_stack.blockSignals(False)
             self.blockSignals(False)
@@ -1264,13 +1323,15 @@ class CanvasScene(QGraphicsScene):
         return bool(changes)
 
     def move_items(self, items, dx: float, dy: float):
-        changes = []
+        moves = []
         for it in items:
-            b = it.to_dict()
-            a = dict(b, x=b["x"] + dx, y=b["y"] + dy)
-            changes.append((b, a))
-        if changes:
-            self.undo_stack.push(ItemsStateCommand(self, changes, "Move"))
+            ox, oy = float(it.pos().x()), float(it.pos().y())
+            nx, ny = ox + dx, oy + dy
+            it.setPos(nx, ny)
+            moves.append((it.uid, (ox, oy), (nx, ny)))
+        if moves:
+            self.undo_stack.push(MoveItemsCommand(self, moves, "Move", already_applied=True, mergeable=True))
+            self.document_changed.emit()
 
     def set_item_text(self, uid: str, text: str):
         it = self.item_by_uid(uid)
@@ -1664,8 +1725,9 @@ class CanvasScene(QGraphicsScene):
                 if lifted is not None:
                     self._lifted_drag_item = lifted
                     self._lifted_drag_offset = pos - lifted.pos()
+                    self._lifted_drag_start_pos = (float(lifted.pos().x()), float(lifted.pos().y()))
                     self._press_index = self.undo_stack.index()
-                    self._press_state = {lifted.uid: lifted.to_dict()}
+                    self._press_state = {}
                     e.accept()
                     return
                 return super().mousePressEvent(e)
@@ -1842,10 +1904,15 @@ class CanvasScene(QGraphicsScene):
             e.accept()
             return
         if self._lifted_drag_item is not None:
+            lifted = self._lifted_drag_item
+            if lifted.scene() is not self:
+                self._lifted_drag_item = None
+                self._lifted_drag_start_pos = None
+                return
             if not self._dragging_item:
                 self._dragging_item = True
                 self.item_drag_state.emit(True)
-            self._lifted_drag_item.setPos(e.scenePos() - self._lifted_drag_offset)
+            lifted.setPos(e.scenePos() - self._lifted_drag_offset)
             e.accept()
             return
         if self._press_state and (e.buttons() & Qt.MouseButton.LeftButton) and not self._dragging_item:
@@ -1913,12 +1980,16 @@ class CanvasScene(QGraphicsScene):
             return
         if self._lifted_drag_item is not None:
             lifted = self._lifted_drag_item
+            start_pos = self._lifted_drag_start_pos
             self._lifted_drag_item = None
-            if self._press_state and self.undo_stack.index() == self._press_index:
-                before = self._press_state.get(lifted.uid)
-                after = lifted.to_dict()
-                if before is not None and after != before:
-                    self.undo_stack.push(ItemsStateCommand(self, [(before, after)], "Move Lifted Selection", already_applied=True))
+            self._lifted_drag_start_pos = None
+            if lifted.scene() is self and start_pos is not None and self.undo_stack.index() == self._press_index:
+                end_pos = (float(lifted.pos().x()), float(lifted.pos().y()))
+                if end_pos != start_pos:
+                    self.undo_stack.push(
+                        MoveItemsCommand(self, [(lifted.uid, start_pos, end_pos)],
+                                         "Move Lifted Selection", already_applied=True)
+                    )
                     self.document_changed.emit()
             self._press_state = {}
             if self._dragging_item:
