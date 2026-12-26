@@ -14,7 +14,7 @@ from .qt import (QBrush, QColor, QImage, QKeySequence, QPainter, QPainterPath, Q
                          QPixmap, QUndoCommand, QUndoStack)
 from .qt import (QApplication, QGraphicsItem, QGraphicsPixmapItem, QGraphicsPathItem, QGraphicsRectItem,
                              QGraphicsScene, QGraphicsSimpleTextItem, QGraphicsView, QLineEdit,
-                             QMenu, QStyleOptionGraphicsItem, QWidget)
+                             QMenu, QMessageBox, QStyleOptionGraphicsItem, QWidget)
 
 from . import effects
 from .hover_box import HoverEditPopup
@@ -556,7 +556,7 @@ class CanvasScene(QGraphicsScene):
             "erase_shape": "circle", "erase_width": 24.0, "erase_color": "#00000000",
             "canvas_bg": "#00000000",
             "blur_mode": "gaussian", "blur_strength": 10,
-            "cutout_orientation": "horizontal", "cutout_edge": "smooth",
+            "cutout_orientation": "horizontal", "cutout_edge": "smooth", "cutout_gap": False,
         }
         if defaults:
             self.defaults.update(defaults)
@@ -973,7 +973,22 @@ class CanvasScene(QGraphicsScene):
         self.status_message.emit(f"Pasted {len(uids)} floating element{'s' if len(uids) != 1 else ''}")
         return uids
 
-    def paste_from_clipboard(self, pos: QPointF | None = None) -> str | None:
+    def confirm_expand_on_paste(self, img_w: int, img_h: int, canvas_w: int, canvas_h: int) -> bool:
+        """Ask the user whether to expand the canvas when a pasted image is larger than the canvas."""
+        parent = self.views()[0] if self.views() else None
+        if parent is None:
+            return False
+        ans = QMessageBox.question(
+            parent,
+            "Expand Canvas?",
+            f"The pasted image ({img_w} × {img_h}) is larger than the current canvas "
+            f"({canvas_w} × {canvas_h}).\n\nExpand the canvas to fit the pasted image?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.Yes,
+        )
+        return ans == QMessageBox.StandardButton.Yes
+
+    def paste_from_clipboard(self, pos: QPointF | None = None, ask_expand: bool = True) -> str | None:
         items = clipboard_snagpak_items()
         if items:
             uids = self.paste_snagpak_items(items, pos)
@@ -981,13 +996,21 @@ class CanvasScene(QGraphicsScene):
         img = clipboard_image()
         if img is None:
             return None
+        d = self.doc_rect()
+        expanded = False
+        if ask_expand and (img.width() > d.width() or img.height() > d.height()):
+            if self.confirm_expand_on_paste(img.width(), img.height(), int(d.width()), int(d.height())):
+                new_w = max(int(d.width()), img.width())
+                new_h = max(int(d.height()), img.height())
+                self.resize_canvas(new_w, new_h, anchor=(0.5, 0.5))
+                d = self.doc_rect()
+                expanded = True
         it = ImageItem(img)
         it.pasted = True
-        if pos is None:
-            if self.marquee is not None:
+        if pos is None or expanded:
+            if not expanded and self.marquee is not None:
                 pos = self.marquee.scene_rect().topLeft() + QPointF(16, 16)
             else:
-                d = self.doc_rect()
                 pos = QPointF(max(0.0, (d.width() - img.width()) / 2.0),
                               max(0.0, (d.height() - img.height()) / 2.0))
         it.setPos(pos)
@@ -1272,6 +1295,20 @@ class CanvasScene(QGraphicsScene):
             return False
         return self.set_canvas_rect(r, text="Crop")
 
+    def crop_to_content(self) -> bool:
+        """#12: Trim empty/transparent margins around the canvas content."""
+        bb = effects.content_bbox(self.base_image)
+        if bb is None:
+            self.status_message.emit("Canvas is completely empty")
+            return False
+        if bb == self.doc_rect().toRect():
+            self.status_message.emit("No empty or transparent space to trim")
+            return False
+        ok = self.set_canvas_rect(bb, text="Crop to Content")
+        if ok:
+            self.status_message.emit(f"Cropped to content ({bb.width()} × {bb.height()})")
+        return ok
+
     def flood_fill_at(self, x: int, y: int, color: QColor | None = None, tolerance: int = 24) -> bool:
         if not (0 <= x < self.base_image.width() and 0 <= y < self.base_image.height()):
             return False
@@ -1322,13 +1359,17 @@ class CanvasScene(QGraphicsScene):
         self.undo_stack.push(SnapshotCommand(self, before, after, "Erase"))
         return True
 
-    def apply_cut_out(self, orientation: str, pos1: int, pos2: int, edge_style: str = "smooth") -> bool:
+    def apply_cut_out(self, orientation: str, pos1: int, pos2: int, edge_style: str = "smooth",
+                      gap: bool | None = None, gap_px: int = 12) -> bool:
         c1, c2 = sorted((int(pos1), int(pos2)))
         if c2 - c1 < 1:
             return False
+        use_gap = bool(self.defaults.get("cutout_gap", False)) if gap is None else bool(gap)
         before = self.snapshot()
-        img = effects.cut_out(self.base_image, orientation, c1, c2, edge_style)
-        delta = c2 - c1
+        img = effects.cut_out(self.base_image, orientation, c1, c2, edge_style, gap=use_gap, gap_px=gap_px)
+        limit = self.base_image.height() if orientation == "horizontal" else self.base_image.width()
+        eff_gap = max(1, int(gap_px)) if (use_gap and c1 > 0 and c2 < limit) else 0
+        delta = (c2 - c1) - eff_gap
         new_items = []
         for d in before["items"]:
             d = dict(d)
@@ -1945,8 +1986,35 @@ class CanvasView(QGraphicsView):
 
     def __init__(self, scene: CanvasScene | None = None, parent=None):
         super().__init__(parent)
+        self._inline_editor: QLineEdit | None = None
+        self._inline_uid: str | None = None
+        self._popup_hidden_for_drag: bool = False
+        self._cursor_scene_pos: QPointF | None = None
         self.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
         self.setBackgroundBrush(QColor("#5f6368"))
+        # #7: High-contrast scrollbars so they are easy to see and drag when zoomed in
+        self.verticalScrollBar().setStyleSheet("""
+            QScrollBar:vertical {
+                background: #2b2d30; width: 14px; margin: 0; border-left: 1px solid #44474c;
+            }
+            QScrollBar::handle:vertical {
+                background: #4fc3f7; min-height: 36px; border-radius: 5px; margin: 2px;
+            }
+            QScrollBar::handle:vertical:hover { background: #81d4fa; }
+            QScrollBar::handle:vertical:pressed { background: #0288d1; }
+            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
+        """)
+        self.horizontalScrollBar().setStyleSheet("""
+            QScrollBar:horizontal {
+                background: #2b2d30; height: 14px; margin: 0; border-top: 1px solid #44474c;
+            }
+            QScrollBar::handle:horizontal {
+                background: #4fc3f7; min-width: 36px; border-radius: 5px; margin: 2px;
+            }
+            QScrollBar::handle:horizontal:hover { background: #81d4fa; }
+            QScrollBar::handle:horizontal:pressed { background: #0288d1; }
+            QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0; }
+        """)
         self.setDragMode(QGraphicsView.DragMode.NoDrag)
         self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
         self.setViewportUpdateMode(QGraphicsView.ViewportUpdateMode.FullViewportUpdate)
@@ -1956,6 +2024,7 @@ class CanvasView(QGraphicsView):
         self._inline_editor: QLineEdit | None = None
         self._inline_uid: str | None = None
         self._popup_hidden_for_drag: bool = False
+        self._cursor_scene_pos: QPointF | None = None
         if scene is not None:
             self.setScene(scene)
 
@@ -1963,10 +2032,74 @@ class CanvasView(QGraphicsView):
         return self.transform().m11()
 
     def set_zoom(self, z: float):
-        z = min(8.0, max(0.05, z))
+        z = min(64.0, max(0.05, z))
         self.resetTransform()
         self.scale(z, z)
+        sc = self.scene()
+        if sc is not None and hasattr(sc, "pixmap_item"):
+            mode = (Qt.TransformationMode.FastTransformation if z >= 2.0
+                    else Qt.TransformationMode.SmoothTransformation)
+            sc.pixmap_item.setTransformationMode(mode)
         self.zoom_changed.emit(z)
+
+    def drawForeground(self, painter: QPainter, rect: QRectF):
+        super().drawForeground(painter, rect)
+        sc = self.scene()
+        if sc is None:
+            return
+        z = self.zoom()
+        # #6: Crisp pixel grid at extreme zoom (>= 800%)
+        if z >= 8.0:
+            doc = sc.doc_rect()
+            vis = rect.intersected(doc)
+            if not vis.isEmpty():
+                painter.save()
+                pen = QPen(QColor(128, 128, 128, 95), 0)
+                pen.setCosmetic(True)
+                painter.setPen(pen)
+                x0 = max(int(doc.left()), int(vis.left()))
+                x1 = min(int(doc.right()), int(vis.right()) + 1)
+                y0 = max(int(doc.top()), int(vis.top()))
+                y1 = min(int(doc.bottom()), int(vis.bottom()) + 1)
+                for x in range(x0, x1 + 1):
+                    painter.drawLine(QPointF(x, y0), QPointF(x, y1))
+                for y in range(y0, y1 + 1):
+                    painter.drawLine(QPointF(x0, y), QPointF(x1, y))
+                painter.restore()
+        # #8: Brush / eraser size preview outline at current size & zoom
+        if sc.tool in ("draw", "erase") and self._cursor_scene_pos is not None:
+            pt = self._cursor_scene_pos
+            if sc.tool == "draw":
+                size = max(1.0, float(sc.defaults.get("draw_width", 6.0)))
+                shape = "circle"
+            else:
+                size = max(1.0, float(sc.defaults.get("erase_width", 24.0)))
+                shape = sc.defaults.get("erase_shape", "circle")
+            r = size / 2.0
+            box = QRectF(pt.x() - r, pt.y() - r, size, size)
+            painter.save()
+            painter.setBrush(QBrush(Qt.BrushStyle.NoBrush))
+            p_dark = QPen(QColor(0, 0, 0, 200), 2.0)
+            p_dark.setCosmetic(True)
+            painter.setPen(p_dark)
+            if shape == "square":
+                painter.drawRect(box)
+            else:
+                painter.drawEllipse(box)
+            p_light = QPen(QColor(255, 255, 255, 230), 1.0)
+            p_light.setCosmetic(True)
+            painter.setPen(p_light)
+            if shape == "square":
+                painter.drawRect(box)
+            else:
+                painter.drawEllipse(box)
+            painter.restore()
+
+    def leaveEvent(self, e):
+        if self._cursor_scene_pos is not None:
+            self._cursor_scene_pos = None
+            self.viewport().update()
+        super().leaveEvent(e)
 
     def zoom_by(self, f: float):
         self.set_zoom(self.zoom() * f)
@@ -2006,8 +2139,14 @@ class CanvasView(QGraphicsView):
 
     def mouseMoveEvent(self, e):
         sc = self.scene()
+        pos = self.mapToScene(e.position().toPoint() if hasattr(e, "position") else e.pos())
+        if sc is not None and sc.tool in ("draw", "erase"):
+            self._cursor_scene_pos = pos
+            self.viewport().update()
+        elif self._cursor_scene_pos is not None:
+            self._cursor_scene_pos = None
+            self.viewport().update()
         if sc is not None and sc.tool == "select" and not (e.buttons() & Qt.MouseButton.LeftButton):
-            pos = self.mapToScene(e.position().toPoint() if hasattr(e, "position") else e.pos())
             if sc._annotation_at(pos) is None and (sc.marquee is None or not sc.marquee.contains_scene(pos)):
                 edge = sc.canvas_edge_at(pos)
                 sc.set_hovered_canvas_edge(edge)
@@ -2200,7 +2339,7 @@ class CanvasView(QGraphicsView):
         return True
 
     def eventFilter(self, obj, ev):
-        if obj is self._inline_editor:
+        if obj is getattr(self, "_inline_editor", None):
             if ev.type() == QEvent.Type.KeyPress and ev.key() == Qt.Key.Key_Escape:
                 self._finish_inline_edit(commit=False)
                 return True

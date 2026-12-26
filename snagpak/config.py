@@ -146,6 +146,7 @@ class Settings:
     blur_strength: int = 10
     cutout_orientation: str = "horizontal" # horizontal | vertical
     cutout_edge: str = "smooth"            # smooth | blurred | sawtooth | wave | torn
+    cutout_gap: bool = False               # False = No gap (flush), True = With gap
 
     # New Blank Canvas: last-used size (fresh settings default to 1280 x 720)
     blank_canvas_width: int = 1280

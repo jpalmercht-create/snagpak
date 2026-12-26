@@ -98,6 +98,16 @@ def anchored_rect(w: int, h: int, new_w: int, new_h: int, anchor: tuple[float, f
     return QRect(left, top, int(new_w), int(new_h))
 
 
+def content_bbox(img: QImage) -> QRect | None:
+    """Return the tight QRect bounding all non-transparent pixels, or None if fully transparent."""
+    pil = qimage_to_pil(img)
+    bb = pil.getbbox()
+    if bb is None:
+        return None
+    left, top, right, bottom = bb
+    return QRect(left, top, max(1, right - left), max(1, bottom - top))
+
+
 def flood_fill(img: QImage, x: int, y: int, fill_color: QColor, tolerance: int = 24) -> QImage:
     """RGBA scanline flood-fill that works on both colored and transparent regions."""
     w, h = img.width(), img.height()
@@ -208,34 +218,37 @@ def _seam_profile(length: int, edge_style: str, amp: int = 8, seed: int = 19) ->
 
 
 def cut_out(img: QImage, orientation: str, pos1: int, pos2: int,
-            edge_style: str = "smooth") -> QImage:
+            edge_style: str = "smooth", gap: bool = False, gap_px: int = 12) -> QImage:
     """Remove the slice between pos1 and pos2 across the entire image and stitch.
 
     orientation: 'horizontal' (cuts across full width, removing rows pos1..pos2)
                  'vertical'   (cuts across full height, removing cols pos1..pos2)
     edge_style:  'smooth' | 'blurred' | 'sawtooth' | 'wave' | 'torn'
+    gap:         when True, leaves a transparent gap of *gap_px* between the two pieces.
     """
     img = to_argb(img)
     w, h = img.width(), img.height()
     c1, c2 = sorted((int(pos1), int(pos2)))
+    gp = max(1, int(gap_px)) if gap else 0
     if orientation == "horizontal":
         c1 = max(0, min(h - 1, c1))
         c2 = max(c1 + 1, min(h, c2))
         if c1 == 0 and c2 >= h:
             return new_image(w, 1)
-        new_h = max(1, h - (c2 - c1))
         part_a = img.copy(0, 0, w, c1) if c1 > 0 else None
         part_b = img.copy(0, c2, w, h - c2) if c2 < h else None
+        eff_gap = gp if (part_a is not None and part_b is not None) else 0
+        new_h = max(1, h - (c2 - c1) + eff_gap)
         out = new_image(w, new_h)
         p = QPainter(out)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        if edge_style in ("smooth", "blurred") or part_a is None or part_b is None:
+        if eff_gap > 0 or edge_style in ("smooth", "blurred") or part_a is None or part_b is None:
             if part_a is not None:
                 p.drawImage(0, 0, part_a)
             if part_b is not None:
-                p.drawImage(0, c1, part_b)
+                p.drawImage(0, c1 + eff_gap, part_b)
             p.end()
-            if edge_style == "blurred" and part_a is not None and part_b is not None:
+            if eff_gap == 0 and edge_style == "blurred" and part_a is not None and part_b is not None:
                 band = min(14, c1, new_h - c1)
                 if band >= 2:
                     strip = out.copy(0, c1 - band, w, band * 2)
@@ -288,19 +301,20 @@ def cut_out(img: QImage, orientation: str, pos1: int, pos2: int,
     c2 = max(c1 + 1, min(w, c2))
     if c1 == 0 and c2 >= w:
         return new_image(1, h)
-    new_w = max(1, w - (c2 - c1))
     part_a = img.copy(0, 0, c1, h) if c1 > 0 else None
     part_b = img.copy(c2, 0, w - c2, h) if c2 < w else None
+    eff_gap = gp if (part_a is not None and part_b is not None) else 0
+    new_w = max(1, w - (c2 - c1) + eff_gap)
     out = new_image(new_w, h)
     p = QPainter(out)
     p.setRenderHint(QPainter.RenderHint.Antialiasing)
-    if edge_style in ("smooth", "blurred") or part_a is None or part_b is None:
+    if eff_gap > 0 or edge_style in ("smooth", "blurred") or part_a is None or part_b is None:
         if part_a is not None:
             p.drawImage(0, 0, part_a)
         if part_b is not None:
-            p.drawImage(c1, 0, part_b)
+            p.drawImage(c1 + eff_gap, 0, part_b)
         p.end()
-        if edge_style == "blurred" and part_a is not None and part_b is not None:
+        if eff_gap == 0 and edge_style == "blurred" and part_a is not None and part_b is not None:
             band = min(14, c1, new_w - c1)
             if band >= 2:
                 strip = out.copy(c1 - band, 0, band * 2, h)

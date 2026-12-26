@@ -739,7 +739,7 @@ class EditorWidget(QWidget):
         p.addSeparator()
         p.addAction(icon("zoom_out"), "Zoom out", lambda: self.view.zoom_by(1 / 1.25))
         self.zoom_label = QLabel("100%")
-        self.zoom_label.setMinimumWidth(40)
+        self.zoom_label.setMinimumWidth(52)
         self.zoom_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         p.addWidget(self.zoom_label)
         p.addAction(icon("zoom_in"), "Zoom in", lambda: self.view.zoom_by(1.25))
@@ -1305,6 +1305,16 @@ class EditorWidget(QWidget):
                                         ("wave", "Wave Edge"), ("torn", "Torn Paper")], s.cutout_edge,
                                        lambda _v: self._set_cutout_opts())
         l.addWidget(self.cutout_edge)
+        l.addWidget(QLabel("Gap:"))
+        self.cutout_gap_grp = QButtonGroup(self); self.cutout_gap_grp.setExclusive(True)
+        self.cutout_no_gap_btn = _toggle_btn("No gap", not s.cutout_gap)
+        self.cutout_with_gap_btn = _toggle_btn("With gap", s.cutout_gap)
+        self.cutout_no_gap_btn.setToolTip("Join the remaining pieces flush with no gap")
+        self.cutout_with_gap_btn.setToolTip("Leave a small transparent gap between the remaining pieces")
+        for b in (self.cutout_no_gap_btn, self.cutout_with_gap_btn):
+            self.cutout_gap_grp.addButton(b); l.addWidget(b)
+        self.cutout_no_gap_btn.toggled.connect(lambda c: c and self._set_cutout_opts(gap=False))
+        self.cutout_with_gap_btn.toggled.connect(lambda c: c and self._set_cutout_opts(gap=True))
         l.addWidget(QLabel("<i>Click 1st cut line, move, click 2nd cut line to remove & stitch</i>"))
         self._add_page("cutout", w, l)
 
@@ -1335,9 +1345,18 @@ class EditorWidget(QWidget):
         self.canvas_mode_stack = QStackedWidget()
         outer.addWidget(self.canvas_mode_stack, 1)
 
-        # ---- Edit Canvas: the same options as the Canvas Size dialog, inline
+        # ---- Edit Canvas: Crop to content, Expand (+100 px), and Custom canvas size
         ew = QWidget(); el = QHBoxLayout(ew); el.setContentsMargins(0, 0, 0, 0); el.setSpacing(4)
-        el.addWidget(QLabel("<b>Canvas Size:</b>"))
+        self.canvas_crop_content_btn = QPushButton("Crop to Content")
+        self.canvas_crop_content_btn.setToolTip("Trim all empty or transparent margins so only the image remains")
+        self.canvas_crop_content_btn.clicked.connect(self.crop_canvas_to_content)
+        el.addWidget(self.canvas_crop_content_btn)
+        self.canvas_expand_btn = QPushButton("Expand (+100 px)")
+        self.canvas_expand_btn.setToolTip("Add 100 px of empty space on every side (click repeatedly to expand further)")
+        self.canvas_expand_btn.clicked.connect(self.expand_canvas_preset)
+        el.addWidget(self.canvas_expand_btn)
+        el.addSpacing(6)
+        el.addWidget(QLabel("<b>Custom Size:</b>"))
         el.addWidget(QLabel("W"))
         self.canvas_edit_w = QSpinBox(); self.canvas_edit_w.setRange(1, 20000)
         self.canvas_edit_w.setToolTip("Canvas width (pixels)")
@@ -1472,7 +1491,8 @@ class EditorWidget(QWidget):
 
     def _sync_canvas_edit_controls(self):
         has = self.scene is not None
-        for wdg in [self.canvas_edit_w, self.canvas_edit_h, self.canvas_edit_fill_combo,
+        for wdg in [self.canvas_crop_content_btn, self.canvas_expand_btn,
+                    self.canvas_edit_w, self.canvas_edit_h, self.canvas_edit_fill_combo,
                     self.canvas_edit_apply_btn, self.canvas_edit_dialog_btn, *self.canvas_edit_pads.values(),
                     *self.canvas_edit_anchor.buttons()]:
             wdg.setEnabled(has)
@@ -1520,6 +1540,24 @@ class EditorWidget(QWidget):
     def canvas_edit_anchor_point(self) -> tuple[float, float]:
         i = max(0, self.canvas_edit_anchor.checkedId())
         return ((i % 3) / 2.0, (i // 3) / 2.0)
+
+    def crop_canvas_to_content(self):
+        sc = self.scene
+        if sc is None:
+            return
+        if sc.crop_to_content():
+            self.view.fit()
+            self._sync_canvas_edit_controls()
+
+    def expand_canvas_preset(self, amount: int = 100):
+        sc = self.scene
+        if sc is None:
+            return
+        fill = QColor(self._canvas_edit_fill)
+        sc.pad_canvas(amount, amount, amount, amount, fill)
+        self.view.fit()
+        self.status.emit(f"Expanded canvas to {sc.base_image.width()} x {sc.base_image.height()}")
+        self._sync_canvas_edit_controls()
 
     def apply_canvas_edit(self):
         sc = self.scene
@@ -1813,12 +1851,15 @@ class EditorWidget(QWidget):
     def _set_erase_opt(self, key: str, val):
         self._broadcast_default(key, val)
 
-    def _set_cutout_opts(self, orient: str | None = None):
+    def _set_cutout_opts(self, orient: str | None = None, gap: bool | None = None):
         if orient is None:
             orient = "vertical" if self.cutout_vert_btn.isChecked() else "horizontal"
+        if gap is None:
+            gap = self.cutout_with_gap_btn.isChecked() if hasattr(self, "cutout_with_gap_btn") else False
         edge = self.cutout_edge.currentData()
         self._broadcast_default("cutout_orientation", orient)
         self._broadcast_default("cutout_edge", edge)
+        self._broadcast_default("cutout_gap", bool(gap))
         if self.scene and self.scene.cutout_overlay is not None:
             self.scene.cutout_overlay.orientation = orient
             self.scene.cutout_overlay.edge_style = edge
