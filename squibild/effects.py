@@ -765,19 +765,112 @@ def probe_vulkan_devices(exe: str, timeout: float = 5.0, use_cache: bool = True)
     return res
 
 
-def build_realesrgan_cmd(exe: str, in_path: str, out_path: str, scale: int,
-                         models_dir: str | None = None, tile_size: int = 128,
-                         gpu_id: str | None = None) -> list[str]:
-    """Build a safe realesrgan-ncnn-vulkan CLI invocation with small tiles for iGPUs."""
-    import os
+AI_MODEL_SCREENSHOTS = "screenshots"
+AI_MODEL_PHOTOS = "photos"
+DEFAULT_AI_MODEL = AI_MODEL_SCREENSHOTS
+
+# Hang guard only (not a processing limit): a run is killed only if it exceeds
+# max(30 min, 6x its size-based estimate).
+AI_HANG_GUARD_SECONDS = 30 * 60.0
+AI_HANG_GUARD_ESTIMATE_FACTOR = 6.0
+
+# Calibration from Joseph's laptop (Intel UHD CML GT2), 400x300 image at 4x, -t 128:
+#   realesr-animevideov3-x4: 1.7 s ; realesrgan-x4plus: 42.4 s
+_CALIBRATION_PIXELS = 400 * 300
+_CALIBRATION_TILE = 128
+_TILE_PREPADDING = 10  # realesrgan-ncnn-vulkan prepadding for the bundled models dir
+_SECONDS_PER_PIXEL_AT_128 = {
+    AI_MODEL_SCREENSHOTS: 1.7 / _CALIBRATION_PIXELS,
+    AI_MODEL_PHOTOS: 42.4 / _CALIBRATION_PIXELS,
+}
+# Fixed overhead: process start, Vulkan init, model load, PNG encode/decode.
+_STARTUP_SECONDS = {AI_MODEL_SCREENSHOTS: 0.5, AI_MODEL_PHOTOS: 1.0}
+# Warn before running when the estimate exceeds this (slow Photos model on large images).
+AI_SLOW_WARNING_SECONDS = 120.0
+
+
+def normalize_ai_model(model: str | None) -> str:
+    """Map a model choice/name to 'screenshots' (animevideov3) or 'photos' (x4plus)."""
+    m = str(model or "").strip().lower()
+    if m in (AI_MODEL_PHOTOS, "photo", "realesrgan-x4plus", "x4plus", "high detail"):
+        return AI_MODEL_PHOTOS
+    return AI_MODEL_SCREENSHOTS
+
+
+def realesrgan_model_name(model: str | None) -> str:
+    return "realesrgan-x4plus" if normalize_ai_model(model) == AI_MODEL_PHOTOS else "realesr-animevideov3"
+
+
+def realesrgan_run_scale(model: str | None, scale: int) -> int:
+    """Scale passed via -s.
+
+    realesr-animevideov3 ships native x2 and x4 weights, so -s matches the request.
+    realesrgan-x4plus is a native 4x network; passing -s 2 would mis-size tiles, so
+    2x requests run at -s 4 and the result is downsampled to 2x with Lanczos.
+    """
     sc = 4 if int(scale) >= 4 else 2
-    model_name = "realesr-animevideov3" if sc == 2 else "realesrgan-x4plus"
+    if normalize_ai_model(model) == AI_MODEL_PHOTOS:
+        return 4
+    return sc
+
+
+def resolve_realesrgan_tile(tile_size: int = 128) -> int:
+    import os
     env_tile = os.environ.get("SQUIBILD_REALESRGAN_TILE", "").strip()
     if env_tile.isdigit() and int(env_tile) >= 32:
-        tile = int(env_tile)
-    else:
-        tile = max(32, int(tile_size))
-    cmd = [exe, "-i", str(in_path), "-o", str(out_path), "-s", str(sc),
+        return int(env_tile)
+    return max(32, int(tile_size))
+
+
+def _tile_overhead(tile: int) -> float:
+    t = float(max(32, int(tile)))
+    return ((t + 2 * _TILE_PREPADDING) / t) ** 2
+
+
+def estimate_ai_enhance_seconds(width: int, height: int, scale: int = 4,
+                                model: str | None = DEFAULT_AI_MODEL,
+                                tile_size: int = 128) -> float:
+    """Estimate AI Enhance wall time from input pixels, model rate, and tile overhead."""
+    m = normalize_ai_model(model)
+    pixels = max(1, int(width)) * max(1, int(height))
+    tile = resolve_realesrgan_tile(tile_size)
+    factor = _tile_overhead(tile) / _tile_overhead(_CALIBRATION_TILE)
+    secs = _STARTUP_SECONDS[m] + pixels * _SECONDS_PER_PIXEL_AT_128[m] * factor
+    # x4plus always runs its 4x network; animevideov3 x2 is no slower than x4. Use the
+    # calibrated 4x rate for both scales (slightly conservative for 2x).
+    return float(secs)
+
+
+def format_enhance_estimate(seconds: float) -> str:
+    """Human text like 'about 5 seconds', 'about 1 minute', 'about 12 minutes'."""
+    s = max(1.0, float(seconds))
+    if s < 90:
+        n = int(round(s))
+        return f"about {n} second{'s' if n != 1 else ''}"
+    mins = s / 60.0
+    if mins < 10:
+        txt = f"{mins:.1f}".rstrip("0").rstrip(".")
+        return f"about {txt} minute{'s' if txt != '1' else ''}"
+    return f"about {int(round(mins))} minutes"
+
+
+def ai_hang_guard_seconds(estimate: float) -> float:
+    return max(AI_HANG_GUARD_SECONDS, AI_HANG_GUARD_ESTIMATE_FACTOR * float(estimate))
+
+
+def build_realesrgan_cmd(exe: str, in_path: str, out_path: str, scale: int,
+                         models_dir: str | None = None, tile_size: int = 128,
+                         gpu_id: str | None = None,
+                         model: str | None = DEFAULT_AI_MODEL) -> list[str]:
+    """Build a safe realesrgan-ncnn-vulkan CLI invocation with small tiles for iGPUs.
+
+    Default model is realesr-animevideov3 (fast, best for screenshots/UI/text).
+    """
+    import os
+    run_scale = realesrgan_run_scale(model, scale)
+    model_name = realesrgan_model_name(model)
+    tile = resolve_realesrgan_tile(tile_size)
+    cmd = [exe, "-i", str(in_path), "-o", str(out_path), "-s", str(run_scale),
            "-n", model_name, "-t", str(tile)]
     if models_dir:
         cmd.extend(["-m", str(models_dir)])
@@ -794,12 +887,17 @@ def enhance_upscale_detailed(
     mode: str = "auto",
     realesrgan_bin: str = "",
     keep_original_size: bool = False,
-    timeout: float = 90.0,
+    timeout: float | None = None,
     cancel_check=None,
+    model: str | None = DEFAULT_AI_MODEL,
 ) -> tuple[QImage, QPoint, dict]:
     """F3/F4: Crash-proof upscale (2x or 4x) with bundled offline Real-ESRGAN AI when available,
-    small iGPU tiles, output-size cap, timeout & cancellation, optional keep_original_size
-    downscale, and automatic fallback to fast Lanczos + detail sharpening."""
+    small iGPU tiles, output-size cap, cancellation, optional keep_original_size
+    downscale, and automatic fallback to fast Lanczos + detail sharpening.
+
+    *model*: 'screenshots' (default, realesr-animevideov3) or 'photos' (realesrgan-x4plus).
+    *timeout*: None (default) means no processing time limit; only a generous hang guard
+    of max(30 min, 6x the size-based estimate) applies. An explicit value is honoured."""
     import subprocess
     import tempfile
     import time
@@ -824,6 +922,7 @@ def enhance_upscale_detailed(
         "fallback_reason": "",
         "keep_original_size": bool(keep_original_size),
         "target_size": orig_size if keep_original_size else target_size,
+        "model": normalize_ai_model(model),
     }
 
     ai_img = None
@@ -858,13 +957,25 @@ def enhance_upscale_detailed(
                     in_p = Path(td) / "in.png"
                     out_p = Path(td) / "out.png"
                     ai_in.save(in_p, "PNG")
-                    cmd = build_realesrgan_cmd(exe, str(in_p), str(out_p), sc, models_dir=models, gpu_id=chosen_gpu)
+                    cmd = build_realesrgan_cmd(exe, str(in_p), str(out_p), sc, models_dir=models,
+                                               gpu_id=chosen_gpu, model=model)
+                    estimate = estimate_ai_enhance_seconds(ai_in.width, ai_in.height, sc, model)
+                    info["estimated_seconds"] = round(estimate, 1)
+                    if timeout is None:
+                        limit = ai_hang_guard_seconds(estimate)
+                        limit_reason = (
+                            f"AI Enhance stopped after {int(limit // 60)} min without finishing "
+                            "(hang guard); fell back to Fast mode."
+                        )
+                    else:
+                        limit = max(1.0, float(timeout))
+                        limit_reason = f"AI Enhance timed out after {int(timeout)}s; fell back to Fast mode."
                     proc = subprocess.Popen(
                         cmd,
                         stdout=subprocess.PIPE,
                         stderr=subprocess.PIPE,
                     )
-                    deadline = time.monotonic() + max(1.0, float(timeout))
+                    deadline = time.monotonic() + limit
                     while proc.poll() is None:
                         if callable(cancel_check) and cancel_check():
                             proc.terminate()
@@ -880,7 +991,7 @@ def enhance_upscale_detailed(
                                 proc.wait(timeout=2.0)
                             except Exception:
                                 proc.kill()
-                            info["fallback_reason"] = f"AI Enhance timed out after {int(timeout)}s; fell back to Fast mode."
+                            info["fallback_reason"] = limit_reason
                             proc = None
                             break
                         time.sleep(0.05)
@@ -926,12 +1037,14 @@ def enhance_upscale_detailed(
 
 def enhance_upscale(img: QImage, scale: int = 2, strength: int = 60,
                     mode: str = "auto", realesrgan_bin: str = "",
-                    keep_original_size: bool = False) -> tuple[QImage, QPoint]:
+                    keep_original_size: bool = False,
+                    model: str | None = DEFAULT_AI_MODEL) -> tuple[QImage, QPoint]:
     """#19/F3/F4: Upscale (2x or 4x) with bundled offline Real-ESRGAN AI when available and
     Vulkan is present, automatically falling back to Lanczos + detail sharpening."""
     out, offset, _info = enhance_upscale_detailed(
         img, scale=scale, strength=strength, mode=mode,
         realesrgan_bin=realesrgan_bin, keep_original_size=keep_original_size,
+        model=model,
     )
     return out, offset
 

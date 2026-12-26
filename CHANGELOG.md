@@ -4,6 +4,17 @@ All notable changes to Squibild (formerly SnagPak, and before that SnapTray) are
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses [Semantic Versioning](https://semver.org/).
 
+## [5.0.3] - 2026-12-25
+
+### Changed
+
+- **AI Enhance default model**: AI Enhance now defaults to realesr-animevideov3 (native x2/x4 weights, bundled), which is about 25x faster than realesrgan-x4plus on integrated Intel graphics and well suited to screenshots, UI, and text. A new **Model** choice in the Enhance dialog offers **Screenshots & graphics (fast)** (default) and **Photos (high detail, slow)** (realesrgan-x4plus). Because realesrgan-x4plus is a native 4x network, 2x Photos requests run at 4x and are downsampled to 2x with Lanczos.
+- **Size-based time estimate**: the Enhance dialog shows an estimated AI time ("about N seconds/minutes") before Apply, based on image pixels, the chosen model, and the -t tile size, calibrated from measured runs on Intel UHD graphics. The progress dialog repeats the estimate.
+
+### Fixed
+
+- **AI Enhance no longer cut off by a 90 s timeout**: removed the fixed 90 s limit that aborted slow realesrgan-x4plus runs on large captures and fell back to Fast mode. AI runs now continue until they finish or the user presses Cancel in the progress dialog (still off the GUI thread). Only a generous hang guard of at least 30 minutes (or 6x the estimate, whichever is larger) stops a stuck process. Choosing the slow Photos model on a large image shows a clear warning with the estimated time before running.
+
 ## [5.0.2] - 2026-12-25
 
 ### Added

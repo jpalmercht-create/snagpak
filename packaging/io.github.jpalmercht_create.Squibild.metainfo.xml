@@ -65,6 +65,16 @@
     <binary>snagpak</binary>
   </provides>
   <releases>
+    <release version="5.0.3" date="2026-12-25">
+      <description>
+        <p>Faster default AI Enhance model, time estimates, and no short timeout:</p>
+        <ul>
+          <li>AI Enhance defaults to the fast realesr-animevideov3 model, with a Model choice for the slower high-detail Photos model (realesrgan-x4plus).</li>
+          <li>Shows an estimated AI processing time before Apply and warns when the slow model is chosen for a large image.</li>
+          <li>Removes the fixed 90 second AI Enhance timeout; runs continue until finished or cancelled, with only a generous 30 minute hang guard.</li>
+        </ul>
+      </description>
+    </release>
     <release version="5.0.2" date="2026-12-25">
       <description>
         <p>Second 5.0 fix pass with GPU selection for AI Enhance, off-thread per-action history saving, Auto/Manual text sizing, and an in-app update checker:</p>

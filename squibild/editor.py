@@ -179,6 +179,17 @@ class EnhanceDialog(QDialog):
         top.addStretch(1)
         lay.addLayout(top)
 
+        model_row = QHBoxLayout()
+        model_row.addWidget(QLabel("Model:"))
+        self.model_combo = QComboBox()
+        self.model_combo.addItem("Screenshots & graphics (fast)", effects.AI_MODEL_SCREENSHOTS)
+        self.model_combo.addItem("Photos (high detail, slow)", effects.AI_MODEL_PHOTOS)
+        self.model_combo.setCurrentIndex(0)
+        model_row.addWidget(self.model_combo)
+        model_row.addStretch(1)
+        lay.addLayout(model_row)
+        self._model_row_enabled = bool(self._ai_bin)
+
         sr = QHBoxLayout()
         sr.addWidget(QLabel("Strength:"))
         self.strength_slider = QSlider(Qt.Orientation.Horizontal)
@@ -237,6 +248,15 @@ class EnhanceDialog(QDialog):
         self.info_label.setStyleSheet("color: #5f6368; font-size: 11px;")
         lay.addWidget(self.info_label)
 
+        self.estimate_label = QLabel("")
+        self.estimate_label.setWordWrap(True)
+        lay.addWidget(self.estimate_label)
+        self.slow_warning_label = QLabel("")
+        self.slow_warning_label.setWordWrap(True)
+        self.slow_warning_label.setStyleSheet("color: #b06000; font-weight: bold;")
+        self.slow_warning_label.setVisible(False)
+        lay.addWidget(self.slow_warning_label)
+
         btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
         self.apply_btn = btns.addButton("Apply", QDialogButtonBox.ButtonRole.AcceptRole)
         self.apply_btn.setDefault(True)
@@ -248,6 +268,7 @@ class EnhanceDialog(QDialog):
         self.scale_combo.currentIndexChanged.connect(self._update_preview)
         self.mode_combo.currentIndexChanged.connect(self._update_preview)
         self.keep_size_check.toggled.connect(self._update_preview)
+        self.model_combo.currentIndexChanged.connect(self._update_preview)
         self._update_preview()
 
     def scale_factor(self) -> int:
@@ -261,6 +282,46 @@ class EnhanceDialog(QDialog):
 
     def keep_original_size(self) -> bool:
         return bool(self.keep_size_check.isChecked())
+
+    def model(self) -> str:
+        return effects.normalize_ai_model(self.model_combo.currentData())
+
+    def estimated_seconds(self) -> float | None:
+        """Size-based AI time estimate for the current choices, or None when AI won't run."""
+        if not self._ai_bin or self.mode() not in ("ai", "auto") or self._gpu_probe.get("is_cpu_only"):
+            return None
+        return effects.estimate_ai_enhance_seconds(
+            self._src.width(), self._src.height(), self.scale_factor(), self.model(),
+        )
+
+    def _update_estimate(self):
+        ai_selected = self.mode() in ("ai", "auto")
+        self.model_combo.setEnabled(bool(self._ai_bin) and ai_selected)
+        est = self.estimated_seconds()
+        if est is None:
+            self.estimate_label.setText("")
+            self.slow_warning_label.setVisible(False)
+            return
+        w, h = self._src.width(), self._src.height()
+        self.estimate_label.setText(
+            f"Estimated AI time for this {w}×{h} image: {effects.format_enhance_estimate(est)}."
+        )
+        if est > effects.AI_SLOW_WARNING_SECONDS:
+            if self.model() == effects.AI_MODEL_PHOTOS:
+                msg = (
+                    f"Warning: the Photos model is slow on large images and may take "
+                    f"{effects.format_enhance_estimate(est)}. You can keep working or cancel while it runs. "
+                    "For screenshots, \"Screenshots & graphics (fast)\" is much quicker."
+                )
+            else:
+                msg = (
+                    f"Warning: this large image may take {effects.format_enhance_estimate(est)} to enhance. "
+                    "You can keep working or cancel while it runs."
+                )
+            self.slow_warning_label.setText(msg)
+            self.slow_warning_label.setVisible(True)
+        else:
+            self.slow_warning_label.setVisible(False)
 
     def _update_preview(self):
         st = self.strength()
@@ -280,6 +341,7 @@ class EnhanceDialog(QDialog):
         after_pm = QPixmap.fromImage(out).scaled(
             200, 150, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
         self.after_lbl.setPixmap(after_pm)
+        self._update_estimate()
 
 
 class SharpenDialog(QDialog):
@@ -2990,8 +3052,11 @@ class EditorWidget(QWidget):
         )
 
     def _run_enhance_async(self, src: QImage, *, scale: int, strength: int,
-                           mode: str, realesrgan_bin: str, keep_original_size: bool):
-        """F3: Run Enhance off the GUI thread with cancelable progress and crash-proof fallback."""
+                           mode: str, realesrgan_bin: str, keep_original_size: bool,
+                           model: str = "screenshots"):
+        """F3: Run Enhance off the GUI thread with cancelable progress and crash-proof fallback.
+
+        No short processing timeout: the worker only applies a generous hang guard."""
         from .qt import QProgressDialog, QThread, pyqtSignal
 
         class _EnhanceWorker(QThread):
@@ -3014,8 +3079,9 @@ class EditorWidget(QWidget):
                         mode=mode,
                         realesrgan_bin=realesrgan_bin,
                         keep_original_size=keep_original_size,
-                        timeout=90.0,
+                        timeout=None,
                         cancel_check=lambda: self._cancelled,
+                        model=model,
                     )
                     self.finished_result.emit(out, info)
                 except Exception as exc:
@@ -3025,7 +3091,11 @@ class EditorWidget(QWidget):
                          "fallback_reason": f"Enhance failed safely: {exc}"},
                     )
 
-        prog = QProgressDialog("Enhancing image...", "Cancel", 0, 0, self)
+        prog_text = "Enhancing image..."
+        if mode in ("ai", "auto"):
+            est = effects.estimate_ai_enhance_seconds(src.width(), src.height(), scale, model)
+            prog_text = f"Enhancing image with AI ({effects.format_enhance_estimate(est)})..."
+        prog = QProgressDialog(prog_text, "Cancel", 0, 0, self)
         prog.setWindowTitle("Enhance / Upscale")
         prog.setWindowModality(Qt.WindowModality.WindowModal)
         prog.setMinimumDuration(0)
@@ -3059,11 +3129,12 @@ class EditorWidget(QWidget):
         strength = d.strength()
         mode = d.mode()
         keep_orig = d.keep_original_size()
+        model = d.model()
 
         if mode in ("ai", "auto") and effects.find_realesrgan(esrgan):
             out_img, info = self._run_enhance_async(
                 src, scale=scale, strength=strength, mode=mode,
-                realesrgan_bin=esrgan, keep_original_size=keep_orig,
+                realesrgan_bin=esrgan, keep_original_size=keep_orig, model=model,
             )
             if info.get("cancelled"):
                 self.status.emit("Enhance cancelled")
@@ -3105,7 +3176,7 @@ class EditorWidget(QWidget):
         else:
             self.apply_effect("enhance", scale=scale, strength=strength,
                               mode="lanczos", realesrgan_bin=esrgan,
-                              keep_original_size=keep_orig)
+                              keep_original_size=keep_orig, model=model)
 
     def canvas_size_dialog(self):
         if not self.scene:
