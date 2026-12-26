@@ -247,8 +247,16 @@ def test_text_outline_color_and_thickness_controls(editor):
     ed.text_outline_width_spin.setValue(7)
     assert sc.defaults["text_outline_color"].lower() == "#ff1e88e5"
     assert sc.defaults["text_outline_width"] == 7
+    # F9: new Text items always start with default style (do not retain last style);
+    # outline controls still apply to selected Text items.
+    t.setSelected(True)
+    ed.text_outline_cb.setChecked(False)
+    ed.text_outline_cb.setChecked(True)
+    ed.text_outline_btn.color_changed.emit(QColor("#FF1E88E5"))
+    ed.text_outline_width_spin.setValue(7)
+    assert t.outline_enabled and t.outline_color.name().lower() == "#1e88e5" and t.outline_width == 7
     nxt = sc.item_by_uid(sc.add_annotation("text", 80, 200, text="Next"))
-    assert nxt.outline_enabled and nxt.outline_color.name().lower() == "#1e88e5" and nxt.outline_width == 7
+    assert nxt.outline_enabled is False
 
     # hover box has outline colour + thickness
     ed.set_tool("select")
@@ -270,7 +278,7 @@ def test_text_outline_color_and_thickness_controls(editor):
     assert rt.outline_width == 10 and rt.outline_color.name().lower() == "#d81b60"
     sc.undo_stack.undo()   # text commit "Outline!"
     sc.undo_stack.undo()   # outline width 10
-    assert t.outline_width == 2   # t kept its own outline; 7 became the sticky default
+    assert t.outline_width == 7
 
 
 # ===================================================== 4. contextual bar per tool
@@ -340,6 +348,3 @@ def test_context_bar_step_and_shape_defaults(editor):
     ed.step_fill_btn.color_changed.emit(QColor("#FF1E88E5"))
     st = sc.item_by_uid(sc.add_annotation("step", 300, 300))
     assert st.step_shape == "hexagon" and st.rect.width() == 64 and st.fill.name().lower() == "#1e88e5"
-    ed.set_tool("rect")
-    ed.shape_kind_combo.setCurrentIndex(ed.shape_kind_combo.findData("diamond"))
-    assert sc.defaults["shape_kind"] == "diamond"

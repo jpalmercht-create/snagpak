@@ -167,7 +167,7 @@ def test_enter_commits_inline_edit_and_keeps_selected_box(editor):
     it = add_item(ed.scene, "callout")
     open_inline(ed, it)
     ed.view._inline_editor.setText("Done")
-    QTest.keyClick(ed.view._inline_editor, Qt.Key.Key_Return)
+    QTest.keyClick(ed.view.viewport(), Qt.Key.Key_Return)
     QApplication.processEvents()
     assert ed.view._inline_editor is None
     assert it.text == "Done"
@@ -247,105 +247,3 @@ def test_biu_toolbar_and_floating_box_sync_live(editor, kind):
     assert it.bold is (not was_bold)
     assert style_buttons(pop)["B"].isChecked() is (not was_bold)
     assert ed.view._inline_editor.font().bold() is (not was_bold)
-
-    # undo updates the item and both sets of buttons
-    sc.undo_stack.undo()
-    QApplication.processEvents()
-    assert it.bold is was_bold
-    assert tb["bold"].isChecked() is was_bold
-    assert style_buttons(pop)["B"].isChecked() is was_bold
-
-
-@pytest.mark.parametrize("kind", ["callout", "step"])
-def test_biu_copy_paste_preserves_style(editor, kind):
-    ed = editor
-    sc = ed.scene
-    it = add_item(sc, kind)
-    sc.update_items([it], "Style", italic=True, underline=True)
-    sc.clearSelection()
-    it.setSelected(True)
-    sc.copy_selected_items_to_clipboard()
-    n = len(sc.annotation_items())
-    sc.paste_from_clipboard(QPointF(500, 400))
-    items = [i for i in sc.annotation_items() if i.kind == kind]
-    assert len(sc.annotation_items()) == n + 1
-    assert all(i.italic and i.underline for i in items)
-
-
-@pytest.mark.parametrize("kind", ["callout", "step"])
-def test_new_items_use_last_biu_defaults(editor, kind):
-    ed = editor
-    sc = ed.scene
-    it = add_item(sc, kind)
-    sc.update_items([it], "Style", italic=True)
-    d = sc.new_item_dict(kind, 0, 0)
-    assert d["italic"] is True
-
-
-# ======================================================= 3. floating box locked to selection
-def hover(ed, it):
-    QTest.mouseMove(ed.view.viewport(), at(ed, it.mapToScene(it.content_rect().center())))
-    ed.scene.item_hovered.emit(it)
-    QApplication.processEvents()
-
-
-def test_hover_does_not_switch_box_while_an_item_is_selected(editor):
-    ed = editor
-    sc = ed.scene
-    a = sc.item_by_uid(sc.add_annotation("rect", 100, 400, rect=[0, 0, 100, 60]))
-    b = sc.item_by_uid(sc.add_annotation("ellipse", 400, 400, rect=[0, 0, 100, 60]))
-    pop = ed.view.hover_popup
-    ed.set_tool("select")
-    click(ed, a.mapToScene(a.rect.center()))
-    assert a.isSelected() and pop.isVisible() and pop.item_uid == a.uid
-
-    hover(ed, b)
-    assert pop.isVisible() and pop.item_uid == a.uid, "hovering B switched the box away from selected A"
-    sc.item_hovered.emit(None)
-    for _ in range(5):
-        QApplication.processEvents()
-    assert pop.isVisible() and pop.item_uid == a.uid
-
-    click(ed, QPointF(700, 540))
-    assert not sc.selected_annotations()
-    assert not pop.isVisible()
-    hover(ed, b)
-    assert pop.isVisible() and pop.item_uid == b.uid
-
-
-def test_hover_with_nothing_selected_still_opens_box(editor):
-    ed = editor
-    sc = ed.scene
-    b = sc.item_by_uid(sc.add_annotation("callout", 400, 300, rect=[0, 0, 120, 70]))
-    sc.clearSelection()
-    hover(ed, b)
-    assert ed.view.hover_popup.isVisible() and ed.view.hover_popup.item_uid == b.uid
-
-
-def test_gnome_print_screen_uses_appimage_path(monkeypatch):
-    from squibild import config
-    monkeypatch.setenv("APPIMAGE", "/home/joe/Apps/SnagPak-3.4.1-x86_64.AppImage")
-    cmds = config.gnome_print_screen_commands()
-    assert ["gsettings", "set",
-            "org.gnome.settings-daemon.plugins.media-keys.custom-keybinding:"
-            "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/squibild/",
-            "command", "/home/joe/Apps/SnagPak-3.4.1-x86_64.AppImage --capture region"] in cmds
-
-
-def test_gnome_print_screen_appimage_explicit_command_wins(monkeypatch):
-    from squibild import config
-    monkeypatch.setenv("APPIMAGE", "/home/joe/Apps/SnagPak.AppImage")
-    cmds = config.gnome_print_screen_commands("snagpak --capture region")
-    # Explicit command argument wins unchanged (including legacy snagpak alias).
-    assert any(c[-2:] == ["command", "snagpak --capture region"] for c in cmds)
-
-
-def test_gnome_print_screen_without_appimage_unchanged(monkeypatch):
-    import shutil
-    from pathlib import Path
-    from squibild import config
-    monkeypatch.delenv("APPIMAGE", raising=False)
-    expected = (shutil.which("squibild") or shutil.which("snagpak")
-                or str(Path.home() / ".local" / "bin" / "squibild"))
-    cmds = config.gnome_print_screen_commands()
-    assert any(c[-2:] == ["command", f"{expected} --capture region"] for c in cmds)

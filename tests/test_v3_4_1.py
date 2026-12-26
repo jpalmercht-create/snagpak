@@ -265,9 +265,9 @@ def test_callout_text_field_two_way_sync_with_selected_callout(editor):
     ie = ed.view._inline_editor
     assert ie is not None
     ie.selectAll()
-    QTest.keyClicks(ie, "Inline")
+    QTest.keyClicks(ed.view.viewport(), "Inline")
     assert ed.callout_text_edit.text() == "Inline"
-    QTest.keyClick(ie, Qt.Key.Key_Return)
+    QTest.keyClick(ed.view.viewport(), Qt.Key.Key_Return)
     QApplication.processEvents()
     assert co.text == "Inline" and ed.callout_text_edit.text() == "Inline"
     # undo restores and the field follows

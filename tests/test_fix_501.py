@@ -88,6 +88,7 @@ def test_f2_expand_canvas_button_click_adds_100px_each_side(qapp, tmp_path):
     assert ed.scene.base_image.width() == 600
     assert ed.scene.base_image.height() == 550
     ed.shutdown()
+    ed.close()
 
 
 def test_f3_enhance_crash_proof_fallback_and_tile_flag(qapp, tmp_path):
@@ -212,6 +213,7 @@ def test_f5_nudge_and_lifted_drag_fast_and_no_top_left_jump(qapp, tmp_path):
     sc.undo_stack.undo()
     assert abs(lifted.pos().x() - x0) < 0.01
     ed.shutdown()
+    ed.close()
 
 
 def test_f6_toolbar_buttons_keep_size_with_corner_hotkey_badges(qapp, tmp_path):
@@ -234,6 +236,7 @@ def test_f6_toolbar_buttons_keep_size_with_corner_hotkey_badges(qapp, tmp_path):
             assert ed._hotkey_badges[key].text() == hk
             assert f"({hk})" in act.toolTip()
     ed.shutdown()
+    ed.close()
 
 
 def test_f7_menu_bar_replaces_upper_capture_toolbar(qapp, tmp_path):
@@ -287,3 +290,81 @@ def test_f8_bottom_right_zoom_overlay_controls(qapp):
     ov.fit_btn.click()
     assert view.zoom() <= 1.0
     view.close()
+
+
+def test_f9_wysiwyg_text_drag_auto_fit_click_outside_and_default_style(qapp, tmp_path):
+    """F9: Text tool requires drag, edits WYSIWYG on-canvas, auto-fits box, click-outside deselects without creating new box, and always starts with default style."""
+    from squibild.items import DEFAULT_TEXT_STYLE, TextItem
+    from squibild.canvas import WysiwygTextEditor
+
+    lib = Library(tmp_path / "lib")
+    cid = lib.add_capture(_make_img(600, 400, "#ffffff"))
+    ed = EditorWidget(lib, Settings())
+    ed.resize(900, 650)
+    ed.open_capture(cid)
+    ed.show()
+    sc = ed.scene
+    view = ed.view
+    view.set_zoom(1.0)
+    qapp.processEvents()
+
+    ed.set_tool("text")
+    vp = view.viewport()
+
+    # 1. Plain click (no drag) must NOT create a TextItem
+    p_click = view.mapFromScene(QPointF(100, 100))
+    QTest.mousePress(vp, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, p_click)
+    QTest.mouseRelease(vp, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, p_click)
+    qapp.processEvents()
+    assert len(sc.annotation_items()) == 0
+
+    # 2. Click-drag creates a TextItem and immediately enters on-canvas WYSIWYG editing
+    p1 = view.mapFromScene(QPointF(60, 60))
+    p2 = view.mapFromScene(QPointF(300, 150))
+    QTest.mousePress(vp, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, p1)
+    QTest.mouseMove(vp, p2)
+    QTest.mouseRelease(vp, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, p2)
+    qapp.processEvents()
+
+    items = sc.annotation_items()
+    assert len(items) == 1
+    ti = items[0]
+    assert isinstance(ti, TextItem)
+    assert isinstance(view._inline_editor, WysiwygTextEditor)
+    assert ti._editing_inline is True
+
+    # Type directly into the WYSIWYG editor
+    view._inline_editor.setText("Hello WYSIWYG")
+    qapp.processEvents()
+    assert ti.text == "Hello WYSIWYG"
+    fs_large_box = ti.font_size
+    assert fs_large_box >= 14
+
+    # Restyle this text item (bold + blue) to verify next text item does NOT retain it
+    sc.update_items([ti], "Style", bold=True, text_color="#FF0000FF")
+
+    # 3. Clicking outside ends editing, deselects, and does NOT create a second text box
+    p_out = view.mapFromScene(QPointF(500, 350))
+    QTest.mousePress(vp, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, p_out)
+    QTest.mouseRelease(vp, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, p_out)
+    qapp.processEvents()
+    assert view._inline_editor is None
+    assert sc.selected_annotations() == []
+    assert len(sc.annotation_items()) == 1
+    assert ti.text == "Hello WYSIWYG"
+
+    # 4. Dragging a smaller second text box starts with DEFAULT style (not bold, default color) and auto-fits smaller
+    p3 = view.mapFromScene(QPointF(60, 220))
+    p4 = view.mapFromScene(QPointF(180, 255))
+    QTest.mousePress(vp, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, p3)
+    QTest.mouseMove(vp, p4)
+    QTest.mouseRelease(vp, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, p4)
+    qapp.processEvents()
+    assert len(sc.annotation_items()) == 2
+    ti2 = [i for i in sc.annotation_items() if i.uid != ti.uid][0]
+    assert ti2.bold == DEFAULT_TEXT_STYLE["bold"]
+    assert ti2.text_color.name().lower() == QColor(DEFAULT_TEXT_STYLE["text_color"]).name().lower()
+    assert ti2.font_family == DEFAULT_TEXT_STYLE["font_family"]
+    assert ti2.font_size < fs_large_box
+    ed.shutdown()
+    ed.close()

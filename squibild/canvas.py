@@ -18,7 +18,7 @@ from .qt import (QApplication, QGraphicsItem, QGraphicsPixmapItem, QGraphicsPath
 
 from . import effects
 from .hover_box import HoverEditPopup
-from .items import (HANDLE_CURSORS, KINDS, AnnotationItem, CalloutItem, FreehandItem, ImageItem,
+from .items import (DEFAULT_TEXT_STYLE, HANDLE_CURSORS, KINDS, AnnotationItem, CalloutItem, FreehandItem, ImageItem,
                     StepItem, TextItem, item_from_dict, move_rect_handle, paint_freehand_stroke,
                     rect_handle_points, format_step_label)
 
@@ -1224,18 +1224,21 @@ class CanvasScene(QGraphicsScene):
             it.shadow = bool(df.get("shape_shadow", False))
             it.line_style = df.get("shape_line_style", "solid")
         elif actual_kind == "text":
-            it.text_color = QColor(df.get("text_color", df["stroke"]))
+            # F9: Always start new Text items with the default style + auto_fit (never retain last style)
+            it.font_family = DEFAULT_TEXT_STYLE["font_family"]
+            it.font_size = int(DEFAULT_TEXT_STYLE["font_size"])
+            it.text_color = QColor(DEFAULT_TEXT_STYLE["text_color"])
             it.pen_width = 0
-            it.bold = bool(df.get("text_bold", False))
-            it.italic = bool(df.get("text_italic", False))
-            it.underline = bool(df.get("text_underline", False))
-            it.outline_enabled = bool(df.get("text_outline_enabled", False))
-            it.outline_color = QColor(df.get("text_outline_color", "#FFFFFFFF"))
-            it.outline_width = float(df.get("text_outline_width", 2.0))
-            it.shadow = bool(df.get("text_shadow", False))
-            it.taper = max(-100, min(100, int(df.get("text_taper", 0) or 0)))
-            if df.get("text_curved", False):
-                it.set_curved(True)
+            it.bold = bool(DEFAULT_TEXT_STYLE["bold"])
+            it.italic = bool(DEFAULT_TEXT_STYLE["italic"])
+            it.underline = bool(DEFAULT_TEXT_STYLE["underline"])
+            it.outline_enabled = bool(DEFAULT_TEXT_STYLE["outline_enabled"])
+            it.outline_color = QColor(DEFAULT_TEXT_STYLE["outline_color"])
+            it.outline_width = float(DEFAULT_TEXT_STYLE["outline_width"])
+            it.shadow = bool(DEFAULT_TEXT_STYLE["shadow"])
+            it.taper = int(DEFAULT_TEXT_STYLE["taper"])
+            it.curved = bool(DEFAULT_TEXT_STYLE["curved"])
+            it.auto_fit = True
         elif actual_kind == "highlight":
             it.fill = QColor(df["highlight"])
             it.opacity_value = float(df.get("highlight_opacity", 0.45))
@@ -1315,6 +1318,8 @@ class CanvasScene(QGraphicsScene):
             before = it.to_dict()
             after = dict(before)
             after.update(props)
+            if it.kind == "text" and "font_size" in props and "auto_fit" not in props:
+                after["auto_fit"] = False
             if after != before:
                 changes.append((before, after))
         if changes:
@@ -1685,9 +1690,12 @@ class CanvasScene(QGraphicsScene):
     def _inline_click_on_edited_item(self, pos: QPointF) -> bool:
         view = self.views()[0] if self.views() else None
         uid = getattr(view, "_inline_uid", None)
+        ed = getattr(view, "_inline_editor", None)
         if uid is None:
             return False
         for it in self.items(pos):
+            if it is ed:
+                return True
             if isinstance(it, AnnotationItem) and it.uid == uid:
                 return True
         it = self.item_by_uid(uid)
@@ -1701,11 +1709,14 @@ class CanvasScene(QGraphicsScene):
         view = self.views()[0] if self.views() else None
         if view is not None and getattr(view, "_inline_editor", None) is not None:
             if self._inline_click_on_edited_item(pos):
-                # Clicking the element being edited keeps the inline editor open.
-                e.accept()
-                return
-            # Clicking the canvas away from the edited element ends inline editing.
+                # F9: Clicking inside the on-canvas WYSIWYG editor moves the caret directly.
+                return super().mousePressEvent(e)
+            # F9: Clicking outside ends inline editing and deselects WITHOUT creating a new text box.
             view._finish_inline_edit(commit=True)
+            self.clearSelection()
+            self.deselect_requested.emit()
+            e.accept()
+            return
         self._select_like_press = False
         if self.tool not in ("erase", "cutout", "crop", "fill"):
             # v3.3 rule 2: if something is selected, the first click on empty canvas only
@@ -2032,11 +2043,16 @@ class CanvasScene(QGraphicsScene):
             r = it.content_rect()
             self.removeItem(it)
             if r.width() < 4 and r.height() < 4:
-                if it.kind in ("text", "callout"):
+                if it.kind == "callout":
                     default = KINDS[it.kind]()
                     d.update(default.geometry())
                 else:
+                    # F9: Text (and other shapes) require a drag to create; a click does nothing.
                     return
+            elif it.kind == "text":
+                d["text"] = ""
+                d["auto_fit"] = True
+                d["font_size"] = it.compute_auto_fit_size(r, "")
             uid = self.add_items([d], f"Add {it.label}")[0]
             # v3.3: keep the drawing tool active; select the new element and pin its edit box
             self._activate_created(uid)
@@ -2081,6 +2097,9 @@ class CanvasScene(QGraphicsScene):
         super().mouseDoubleClickEvent(e)
 
     def keyPressEvent(self, e):
+        if getattr(self, "inline_editing", False):
+            super().keyPressEvent(e)
+            return
         k = e.key()
         if e.matches(QKeySequence.StandardKey.Copy):
             if self.marquee is not None:
@@ -2163,6 +2182,138 @@ def _app_click_dispatcher():
         if app is not None:
             app.installEventFilter(_APP_CLICK_DISPATCHER)
     return _APP_CLICK_DISPATCHER
+
+
+class WysiwygTextEditor(QGraphicsTextItem):
+    """F9: True on-canvas WYSIWYG text editor (QGraphicsTextItem with TextEditorInteraction).
+
+    Rendered directly in scene coordinates over the edited Text/Callout/Step item so what you
+    type is identical to what appears on the canvas, at any zoom level, with no separate box.
+    """
+
+    def __init__(self, view: "CanvasView", item: AnnotationItem):
+        super().__init__()
+        self._view = view
+        self._item = item
+        self._uid = item.uid
+        self._box_rect = QRectF(item.rect if hasattr(item, "rect") else item.content_rect())
+        self._updating = False
+        self._stylesheet = ""
+        self.setZValue(990_000)
+        self.setTextInteractionFlags(Qt.TextInteractionFlag.TextEditorInteraction)
+        self.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIsFocusable, True)
+        self.document().setDocumentMargin(0.0)
+        self.sync_from_item(item, set_text=True)
+        self.document().contentsChanged.connect(self._on_contents_changed)
+
+    def text(self) -> str:
+        return self.toPlainText()
+
+    def setText(self, s: str) -> None:
+        self.setPlainText(s)
+
+    def selectAll(self) -> None:
+        cur = self.textCursor()
+        cur.select(cur.SelectionType.Document)
+        self.setTextCursor(cur)
+
+    def styleSheet(self) -> str:
+        return self._stylesheet
+
+    def setStyleSheet(self, s: str) -> None:
+        self._stylesheet = s
+
+    def sync_from_item(self, item: AnnotationItem, set_text: bool = False) -> None:
+        self._updating = True
+        try:
+            self._item = item
+            self._box_rect = QRectF(item.rect if hasattr(item, "rect") else item.content_rect())
+            pad = getattr(item, "PAD", 6)
+            if isinstance(item, CalloutItem):
+                br = item._body_rect()
+                inner = br.adjusted(pad, pad, -pad, -pad)
+            elif isinstance(item, StepItem):
+                inner = self._box_rect.adjusted(2, 2, -2, -2)
+            else:
+                inner = self._box_rect.adjusted(pad, pad, -pad, -pad)
+            inner_w = max(20.0, inner.width())
+            f = item.make_font()
+            self.setFont(f)
+            self.setDefaultTextColor(QColor(item.text_color))
+            self._stylesheet = f"color: {QColor(item.text_color).name()};"
+            self.setTextWidth(inner_w)
+            if set_text:
+                self.setPlainText(item.text)
+            opt = self.document().defaultTextOption()
+            if isinstance(item, (StepItem, CalloutItem)):
+                opt.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            else:
+                opt.setAlignment(Qt.AlignmentFlag.AlignLeft)
+            self.document().setDefaultTextOption(opt)
+            doc_h = self.document().size().height()
+            top_y = inner.top() + max(0.0, (inner.height() - doc_h) / 2.0)
+            scene_pos = item.mapToScene(QPointF(inner.left(), top_y))
+            self.setPos(scene_pos)
+        finally:
+            self._updating = False
+
+    def _on_contents_changed(self) -> None:
+        if self._updating:
+            return
+        sc = self._view.scene()
+        if sc is None:
+            return
+        it = sc.item_by_uid(self._uid)
+        if it is None:
+            return
+        txt = self.toPlainText()
+        it.text = txt
+        if isinstance(it, TextItem) and getattr(it, "auto_fit", False) and not it.curved:
+            new_sz = it.compute_auto_fit_size(it.rect, txt)
+            if new_sz != it.font_size:
+                it.font_size = new_sz
+                self.sync_from_item(it, set_text=False)
+        else:
+            self.sync_from_item(it, set_text=False)
+        parent_editor = self._view.parent()
+        if hasattr(parent_editor, "sync_inline_text"):
+            parent_editor.sync_inline_text(self._uid, txt)
+
+    def paint(self, painter, option, widget=None):
+        painter.save()
+        pen = QPen(QColor("#1a73e8"), 0, Qt.PenStyle.DashLine)
+        pen.setCosmetic(True)
+        painter.setPen(pen)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawRect(self.boundingRect())
+        painter.restore()
+        opt = QStyleOptionGraphicsItem(option)
+        from .qt import QStyle
+        opt.state &= ~QStyle.StateFlag.State_HasFocus
+        opt.state &= ~QStyle.StateFlag.State_Selected
+        super().paint(painter, opt, widget)
+
+    def keyPressEvent(self, e):
+        k = e.key()
+        if k == Qt.Key.Key_Escape:
+            self._view._finish_inline_edit(commit=False)
+            e.accept()
+            return
+        if k in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            mods = e.modifiers()
+            if isinstance(self._item, StepItem):
+                self._view._finish_inline_edit(commit=True)
+                e.accept()
+                return
+            if isinstance(self._item, CalloutItem) and not (mods & Qt.KeyboardModifier.ShiftModifier):
+                self._view._finish_inline_edit(commit=True)
+                e.accept()
+                return
+            if isinstance(self._item, TextItem) and (mods & Qt.KeyboardModifier.ControlModifier):
+                self._view._finish_inline_edit(commit=True)
+                e.accept()
+                return
+        super().keyPressEvent(e)
 
 
 class ZoomOverlayWidget(QFrame):
@@ -2573,28 +2724,11 @@ class CanvasView(QGraphicsView):
             if it is not None:
                 self._style_inline_editor(self._inline_editor, it)
 
-    def _style_inline_editor(self, ed: QLineEdit, it: AnnotationItem):
-        f = it.make_font()
-        px = max(8, min(180, int(round(it.font_size * max(0.35, min(3.0, self.zoom()))))))
-        f.setPixelSize(px)
-        ed.setFont(f)
-        tc = QColor(it.text_color)
-        fg = tc.name()
-        # Keep light step text readable while editing on the inline editor background.
-        bg = "rgba(45,45,45,240)" if tc.lightness() > 190 else "rgba(255,255,255,235)"
-        ed.setStyleSheet(
-            f"QLineEdit {{ background: {bg}; color: {fg}; "
-            f"border: 2px solid #1a73e8; border-radius: 4px; padding: 2px 4px; }}"
-        )
-        # Resize inline edit box height/width so larger font sizes are immediately visible
-        from .qt import QFontMetrics
-        fm = QFontMetrics(f)
-        need_h = max(28, fm.height() + 14)
-        need_w = max(ed.width(), fm.horizontalAdvance(ed.text() or "Text") + 36)
-        vp_w = max(120, self.viewport().width() - 16)
-        ed.resize(min(vp_w, need_w), need_h)
+    def _style_inline_editor(self, ed, it: AnnotationItem):
+        if isinstance(ed, WysiwygTextEditor):
+            ed.sync_from_item(it, set_text=False)
 
-    # ---------------------------------------------------------- simultaneous inline text edit + hover edit box
+    # ---------------------------------------------------------- F9: WYSIWYG on-canvas inline text editing
     def start_inline_edit(self, uid: str) -> bool:
         sc = self.scene()
         if sc is None:
@@ -2603,71 +2737,39 @@ class CanvasView(QGraphicsView):
         if it is None or not it.has_text:
             return False
         self._finish_inline_edit(commit=True)
-        srect = it.mapRectToScene(it.rect if hasattr(it, "rect") else it.content_rect())
-        tl = self.mapFromScene(srect.topLeft())
-        br = self.mapFromScene(srect.bottomRight())
-        w = max(64, br.x() - tl.x())
-        h = max(32, br.y() - tl.y())
-        x, y = tl.x(), tl.y()
-        if isinstance(it, CalloutItem):
-            # Keep the callout border & shape clearly visible around the active text editor
-            eh = min(h, max(34, int(it.font_size * 1.9)))
-            ew = max(72, int(w * 0.78))
-            x = int(x + (w - ew) / 2)
-            y = int(y + (h - eh) / 2)
-            w, h = ew, eh
-        ed = QLineEdit(self.viewport())
-        ed.setText(it.text)
-        ed.selectAll()
-        ed.setAlignment(
-            Qt.AlignmentFlag.AlignCenter if isinstance(it, (StepItem, CalloutItem))
-            else Qt.AlignmentFlag.AlignLeft
-        )
-        self._style_inline_editor(ed, it)
-        ed.setGeometry(int(x), int(y), int(w), int(h))
-        ed.returnPressed.connect(lambda: self._finish_inline_edit(commit=True))
-        parent_editor = self.parent()
-        if hasattr(parent_editor, "sync_inline_text"):
-            ed.textEdited.connect(lambda t, u=uid, pe=parent_editor: pe.sync_inline_text(u, t))
-        ed.installEventFilter(self)
+        self._inline_orig_text = it.text
+        self._inline_orig_font_size = it.font_size
+        it._editing_inline = True
+        it.update()
+
+        ed = WysiwygTextEditor(self, it)
+        sc.addItem(ed)
+        ed.setFocus()
+        if it.text:
+            ed.selectAll()
         app = QApplication.instance()
         if app is not None and not getattr(self, "_app_filter_installed", False):
             disp = _app_click_dispatcher()
             disp.register(self)
             app.removeEventFilter(disp)
-            app.installEventFilter(disp)   # re-arm in case the filter was dropped
+            app.installEventFilter(disp)
             self._app_filter_installed = True
-        ed.show()
-        ed.setFocus()
         self._inline_editor = ed
         self._inline_uid = uid
-        # Keep the floating edit box open & interactive simultaneously!
         self.hover_popup.pin_for_item(it, show=False)
         self.hover_popup.lock_for_item(it)
         self.hover_popup.show()
         self.hover_popup.raise_()
-        ed.raise_()
-        if sc is not None:
-            sc.inline_editing = True
+        sc.inline_editing = True
         return True
 
     def eventFilter(self, obj, ev):
-        if obj is getattr(self, "_inline_editor", None):
-            if ev.type() == QEvent.Type.KeyPress and ev.key() == Qt.Key.Key_Escape:
-                self._finish_inline_edit(commit=False)
-                return True
-            if ev.type() == QEvent.Type.FocusOut:
-                # Defer slightly so we can check if focus moved into the floating HoverEditPopup!
-                QTimer.singleShot(0, self._check_inline_focus)
-                return False
         return super().eventFilter(obj, ev)
 
     def _belongs_to_edit_ui(self, w) -> bool:
-        """True if widget *w* is part of the inline editor, the floating edit box,
-        or a popup / dialog opened from them (colour menu, colour dialog, combo popup...)."""
         if w is None:
             return False
-        if w is self._inline_editor or self.hover_popup.contains_widget(w)                 or w is self.hover_popup or self.hover_popup.isAncestorOf(w):
+        if self.hover_popup.contains_widget(w) or w is self.hover_popup or self.hover_popup.isAncestorOf(w):
             return True
         if w is self or w is self.viewport() or self.isAncestorOf(w):
             return False
@@ -2678,22 +2780,14 @@ class CanvasView(QGraphicsView):
             return True
         parent = top.parentWidget()
         while parent is not None:
-            if parent is self.hover_popup or self.hover_popup.isAncestorOf(parent)                     or parent is self._inline_editor or parent is self or self.isAncestorOf(parent):
+            if parent is self.hover_popup or self.hover_popup.isAncestorOf(parent) \
+                    or parent is self or self.isAncestorOf(parent):
                 return True
             parent = parent.parentWidget()
         return bool(top.isModal())
 
-    def _check_inline_focus(self):
-        # Focus moving into the floating edit box (or a menu / dialog it opened)
-        # must never end inline editing. Ending is driven by explicit actions:
-        # Enter, Escape, or a click on the canvas away from the edited element.
-        if self._inline_editor is None:
-            return
-        fw = QApplication.focusWidget()
-        if fw is self._inline_editor:
-            return
-        if self._belongs_to_edit_ui(fw) or QApplication.activePopupWidget() is not None                 or QApplication.activeModalWidget() is not None:
-            return
+    def _check_inline_focus(self) -> None:
+        pass
 
     def _app_click_outside(self, w) -> None:
         if self._inline_editor is None or w is None:
@@ -2701,14 +2795,15 @@ class CanvasView(QGraphicsView):
         if self._belongs_to_edit_ui(w):
             return
         if w is self.viewport() or w is self:
-            return   # canvas clicks are handled by CanvasScene.mousePressEvent
+            return
         top = w.window()
         if top is not None and top is not self.window() and not self.window().isAncestorOf(w):
-            return   # a different top-level window (e.g. a dialog) - leave editing alone
+            return
         self._finish_inline_edit(commit=True)
 
     def handle_app_mouse_press(self, obj, ev):
-        if self._inline_editor is not None and ev.type() == QEvent.Type.MouseButtonPress                 and obj is not self._inline_editor and isinstance(obj, QWidget):
+        if self._inline_editor is not None and ev.type() == QEvent.Type.MouseButtonPress \
+                and isinstance(obj, QWidget):
             self._app_click_outside(obj)
         return super().eventFilter(obj, ev)
 
@@ -2716,17 +2811,33 @@ class CanvasView(QGraphicsView):
         ed, uid = self._inline_editor, self._inline_uid
         if ed is None:
             return
+        orig_text = getattr(self, "_inline_orig_text", "")
+        orig_fs = getattr(self, "_inline_orig_font_size", None)
         self._inline_editor = None
         self._inline_uid = None
         text = ed.text()
-        ed.removeEventFilter(self)
-        ed.hide()
-        ed.deleteLater()
         sc = self.scene()
+        if ed.scene() is not None:
+            ed.scene().removeItem(ed)
         if sc is not None:
             sc.inline_editing = False
-        if commit and sc is not None and uid is not None:
-            sc.set_item_text(uid, text)
+        it = sc.item_by_uid(uid) if sc is not None and uid is not None else None
+        if it is not None:
+            it._editing_inline = False
+            it.text = orig_text
+            if orig_fs is not None and (not commit or getattr(it, "auto_fit", False)):
+                it.font_size = orig_fs
+            it.update()
+        if commit and sc is not None and uid is not None and it is not None:
+            if it.kind == "text" and not text.strip():
+                sc.delete_items([it])
+                it = None
+            else:
+                props = {"text": text}
+                if isinstance(it, TextItem) and getattr(it, "auto_fit", False) and not it.curved:
+                    props["font_size"] = it.compute_auto_fit_size(it.rect, text)
+                    props["auto_fit"] = True
+                sc.update_items([it], "Edit Text", **props)
         self.hover_popup.unlock()
         parent_editor = self.parent()
         if hasattr(parent_editor, "_sync_callout_text_field"):
@@ -2734,7 +2845,6 @@ class CanvasView(QGraphicsView):
             parent_editor._sync_step_text_field()
         it = sc.item_by_uid(uid) if sc is not None and uid is not None else None
         if it is not None and it.scene() is sc and it.isSelected():
-            # still selected: keep the (shape-mode) edit box pinned open
             self.hover_popup.pin_for_item(it)
         elif it is None or not it.isSelected():
             self.hover_popup.unpin()

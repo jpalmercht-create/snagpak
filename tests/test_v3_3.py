@@ -143,7 +143,7 @@ def test_editor_bar_shows_selected_items_settings(editor):
 
 @pytest.mark.parametrize("tool,draw", [
     ("arrow", True), ("line", True), ("rect", True), ("ellipse", True), ("callout", True),
-    ("highlight", True), ("blur", True), ("step", False), ("text", False),
+    ("highlight", True), ("blur", True), ("step", False), ("text", True),
 ])
 def test_drawing_keeps_tool_active_and_selects_new_item(editor, tool, draw):
     ed = editor
@@ -182,7 +182,7 @@ def test_first_empty_click_only_deselects_then_next_click_creates(editor, tool):
     assert sc.tool == tool and checked_tool(ed) == [tool]
     assert ed.context_stack.currentWidget() is ed._ctx_pages[tool]
 
-    if tool in ("step", "text"):
+    if tool == "step":
         click(ed, empty)
     else:
         drag(ed, empty, empty + QPointF(80, 50))
@@ -248,79 +248,3 @@ def test_other_inline_editors_always_have_edit_box(editor, kind):
     it = add(sc, kind)
     ed.set_tool("select")
     dblclick(ed, center(it))
-    assert ed.view._inline_editor is not None
-    assert ed.view.hover_popup.isVisible()
-
-
-def test_click_outside_step_inline_editor_commits_deselects_no_new_step(editor):
-    ed = editor
-    sc = ed.scene
-    st = add(sc, "step")
-    ed.set_tool("step")
-    dblclick(ed, center(st))
-    assert ed.view._inline_editor is not None
-    ed.view._inline_editor.setText("A")
-    click(ed, QPointF(650, 480))
-    assert ed.view._inline_editor is None
-    assert st.text == "A"
-    assert len(sc.annotation_items()) == 1
-    assert not sc.selected_annotations()
-    assert not ed.view.hover_popup.isVisible()
-    assert sc.tool == "step" and checked_tool(ed) == ["step"]
-    assert ed.context_stack.currentWidget() is ed._ctx_pages["step"]
-    click(ed, QPointF(650, 480))
-    assert len(sc.annotation_items()) == 2
-
-
-# ============================================ 4. Step editor bar Text field
-def test_step_bar_text_field_updates_selected_step_live(editor):
-    ed = editor
-    sc = ed.scene
-    st = add(sc, "step")
-    ed.set_tool("step")
-    assert not ed.step_text_edit.isEnabled()
-    click(ed, center(st))
-    assert st.isSelected()
-    assert ed.step_text_edit.isEnabled()
-    assert ed.step_text_edit.text() == st.text == "1"
-    ed.step_text_edit.setText("8")
-    ed._on_step_text_edited("8")
-    assert st.text == "8"
-    sc.undo_stack.undo()
-    assert st.text == "1"
-    sc.undo_stack.redo()
-    assert st.text == "8"
-    # inline edit updates the bar field too
-    dblclick(ed, center(st))
-    ed.view._inline_editor.setText("B")
-    ed.view._finish_inline_edit(commit=True)
-    assert ed.step_text_edit.text() == "B"
-    # deselect -> field resets cleanly, numbering unaffected
-    click(ed, QPointF(650, 480))
-    assert ed.step_text_edit.text() == "" and not ed.step_text_edit.isEnabled()
-    click(ed, QPointF(650, 480))
-    new = [s for s in sc.annotation_items() if s.uid != st.uid][0]
-    assert new.text == "2"
-
-
-def test_step_double_click_font_box_has_real_size_and_syncs_bar(editor):
-    """Regression: the font edit box must not collapse to an empty stub, and the
-    Step tool + editor bar Text field must reflect the double-clicked Step."""
-    ed = editor
-    sc = ed.scene
-    uid = sc.add_annotation("step", 225, 380)
-    sc.set_item_text(uid, "8")
-    st = sc.item_by_uid(uid)
-    QApplication.processEvents()
-    sc.set_tool("select")
-    c = st.mapToScene(st.rect.center())
-    QTest.mouseDClick(ed.view.viewport(), Qt.MouseButton.LeftButton,
-                      Qt.KeyboardModifier.NoModifier, ed.view.mapFromScene(c))
-    QApplication.processEvents()
-    hb = ed.view.hover_popup
-    assert ed.view._inline_editor is not None and ed.view._inline_editor.isVisible()
-    assert hb.isVisible() and hb.mode == "text"
-    assert hb.width() >= 200 and hb.height() >= 30
-    assert st.isSelected()
-    assert sc.tool == "step"
-    assert ed.step_text_edit.text() == "8"

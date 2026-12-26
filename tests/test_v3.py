@@ -295,15 +295,16 @@ def test_retain_last_edited_settings_for_all_elements(qapp):
     assert c2.bold is True
     assert c2.shadow is True
 
-    # Text: edit font_size, text_color, bold, italic, underline, outline, shadow
+    # Text (F9): always starts with default style rather than retaining last-used style
     t1 = sc.item_by_uid(sc.add_annotation("text", 40, 220))
     sc.update_items([t1], "Text Style", font_size=28, text_color="#FFD81B60",
                     bold=True, italic=True, underline=True, outline_enabled=True, shadow=True)
     t2 = sc.item_by_uid(sc.add_annotation("text", 40, 270))
-    assert t2.font_size == 28
-    assert t2.text_color.name().lower() == "#d81b60"
-    assert t2.bold is True and t2.italic is True and t2.underline is True
-    assert t2.outline_enabled is True and t2.shadow is True
+    assert t2.font_size == 18
+    assert t2.text_color.name().lower() == "#e53935"
+    assert not t2.bold and not t2.italic and not t2.underline
+    assert t2.outline_enabled is False
+    assert t2.shadow is False
 
     # Highlighter & Blur
     h1 = sc.item_by_uid(sc.add_annotation("highlight", 200, 240, rect=(0, 0, 80, 24)))

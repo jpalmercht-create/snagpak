@@ -848,6 +848,8 @@ class CalloutItem(RectItem):
         p.setPen(pen if self.pen_width > 0 else Qt.PenStyle.NoPen)
         p.setBrush(QBrush(self.fill))
         p.drawPath(self.bubble_path())
+        if getattr(self, "_editing_inline", False):
+            return
         p.setPen(QPen(self.text_color))
         p.setFont(self.make_font())
         opt = QTextOption(Qt.AlignmentFlag.AlignCenter)
@@ -881,6 +883,22 @@ class HighlightItem(RectItem):
 
 
 # ------------------------------------------------------------------ Text
+DEFAULT_TEXT_STYLE = {
+    "font_family": "Sans Serif",
+    "font_size": 18,
+    "text_color": "#FFE53935",
+    "bold": False,
+    "italic": False,
+    "underline": False,
+    "outline_enabled": False,
+    "outline_color": "#FFFFFFFF",
+    "outline_width": 2.0,
+    "shadow": False,
+    "curved": False,
+    "taper": 0,
+}
+
+
 class TextItem(RectItem):
     kind = "text"
     label = "Text"
@@ -899,6 +917,8 @@ class TextItem(RectItem):
         self.outline_enabled = False
         self.outline_color = QColor("#FFFFFF")
         self.outline_width = 2.0
+        self.auto_fit = True
+        self._editing_inline = False
         # v3.4.4: curved text (cubic Bezier, same c1/c2 handles as arrows) + size taper
         self.curved = False
         self.taper = 0
@@ -907,6 +927,33 @@ class TextItem(RectItem):
         self.curve_p2 = QPointF(100, 0)
         self.ctrl1 = QPointF(33, -30)
         self.ctrl2 = QPointF(66, -30)
+
+    def compute_auto_fit_size(self, rect: QRectF | None = None, text: str | None = None) -> int:
+        """F9: Compute largest integer font size (8..200) whose wrapped text fits inside *rect*."""
+        r = QRectF(rect if rect is not None else self.rect).normalized()
+        inner = r.adjusted(self.PAD, self.PAD, -self.PAD, -self.PAD)
+        avail_w = max(12.0, inner.width())
+        avail_h = max(12.0, inner.height())
+        sample = (self.text if text is None else text)
+        if not sample.strip():
+            # Empty box: size nicely to ~68% of inner height
+            return max(8, min(200, int(round(avail_h * 0.68))))
+        lo, hi, best = 8, min(200, max(8, int(round(avail_h)))), 8
+        flags = int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop | Qt.TextFlag.TextWordWrap)
+        while lo <= hi:
+            mid = (lo + hi) // 2
+            f = QFont(self.font_family)
+            f.setPixelSize(mid)
+            f.setBold(bool(self.bold))
+            f.setItalic(bool(self.italic))
+            fm = QFontMetricsF(f)
+            br = fm.boundingRect(QRectF(0.0, 0.0, avail_w, 100000.0), flags, sample)
+            if br.width() <= avail_w + 1.0 and br.height() <= avail_h + 1.0:
+                best = mid
+                lo = mid + 1
+            else:
+                hi = mid - 1
+        return max(8, min(200, best))
 
     def geometry(self):
         d = super().geometry()
@@ -924,6 +971,7 @@ class TextItem(RectItem):
             "outline_enabled": bool(self.outline_enabled),
             "outline_color": color_to_str(self.outline_color),
             "outline_width": float(self.outline_width),
+            "auto_fit": bool(getattr(self, "auto_fit", False)),
         })
         return d
 
@@ -941,6 +989,8 @@ class TextItem(RectItem):
             self.outline_color = QColor(d["outline_color"])
         if "outline_width" in d:
             self.outline_width = float(d["outline_width"])
+        if "auto_fit" in d:
+            self.auto_fit = bool(d["auto_fit"])
         if "taper" in d:
             try:
                 self.taper = max(-100, min(100, int(round(float(d["taper"])))))
@@ -1193,6 +1243,8 @@ class TextItem(RectItem):
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(self.fill)
             p.drawRoundedRect(self.rect, 6, 6)
+        if getattr(self, "_editing_inline", False):
+            return
         f = self.make_font()
         inner = self.rect.adjusted(self.PAD, self.PAD, -self.PAD, -self.PAD)
         if self._special_text():
@@ -1250,6 +1302,8 @@ class TextItem(RectItem):
         old = QRectF(self.rect)
         super().move_handle(key, p, shift)
         new = QRectF(self.rect)
+        if getattr(self, "auto_fit", False) and not self.curved:
+            self.font_size = self.compute_auto_fit_size(new)
         if self.curve_ready and old.width() > 0 and old.height() > 0 and old != new:
             sx = new.width() / old.width()
             sy = new.height() / old.height()
@@ -1428,6 +1482,8 @@ class StepItem(RectItem):
         p.setPen(QPen(self.stroke, self.pen_width) if self.pen_width > 0 else Qt.PenStyle.NoPen)
         p.setBrush(bg)
         p.drawPath(self._shape_path())
+        if getattr(self, "_editing_inline", False):
+            return
         f = QFont(self.font_family)
         f.setBold(bool(self.bold))
         f.setItalic(bool(self.italic))

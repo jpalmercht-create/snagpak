@@ -2710,7 +2710,11 @@ class EditorWidget(QWidget):
 
     def _on_item_created(self, uid):
         it = self.scene.item_by_uid(uid) if self.scene else None
-        if it is not None and it.kind in ("text", "callout") and self.isVisible() and QApplication.platformName() != "offscreen":
+        if it is None:
+            return
+        if it.kind == "text":
+            self.edit_text(uid)
+        elif it.kind == "callout" and self.isVisible() and QApplication.platformName() != "offscreen":
             self.edit_text(uid)
 
     def edit_text(self, uid: str):
