@@ -46,7 +46,7 @@ if [[ "$UNINSTALL" == "1" ]]; then
         "$META_DIR/io.github.jpalmercht_create.SnagPak.metainfo.xml" "$HOME/.local/share/icons/hicolor/scalable/apps/snagpak.svg"
   refresh_caches
   echo "Squibild launcher, desktop entry and icons removed."
-  echo "Your captures in $HOME/Pictures/Squibild were kept (older SnagPak captures in $HOME/Pictures/SnagPak are kept too)."
+  echo "Your captures in $HOME/Pictures/Squibild were kept."
   if [[ -d "$VENV" ]]; then
     echo "The virtualenv $VENV was kept; delete it with:  rm -rf \"$VENV\""
   fi
@@ -143,7 +143,7 @@ sed -e 's|<launchable type="desktop-id">io.github.jpalmercht_create.Squibild.des
 # Use absolute paths so the launcher works even when ~/.local/bin is not on PATH.
 sed -e "s|^Exec=squibild|Exec=$BIN_DIR/squibild|" "$HERE/packaging/squibild.desktop" \
   > "$APPS_DIR/squibild.desktop"
-# Remove leftovers from an earlier per-user SnagPak install.
+# Remove leftovers from an earlier per-user install.
 rm -f "$APPS_DIR/snagpak.desktop" "$HOME/.local/share/icons/hicolor/scalable/apps/snagpak.svg" \
       "$ICON_PNG_DIR/snagpak.png" "$META_DIR/io.github.jpalmercht_create.SnagPak.metainfo.xml"
 refresh_caches

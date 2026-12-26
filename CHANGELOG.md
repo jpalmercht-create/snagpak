@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to Squibild (formerly SnagPak, and before that SnapTray) are documented in this file.
+All notable changes to Squibild are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses [Semantic Versioning](https://semver.org/).
 
@@ -83,8 +83,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
-- **Rebranded SnagPak to Squibild** across window titles, About, desktop entries, app ID, the `squibild` command, packages (.deb, AppImage, Flatpak, Snap, Windows), README and docs. The Python package directory is now `squibild/`. The old `snagpak` command stays as an alias for one release.
-- **Migration**: on first launch, existing SnagPak settings, library, undo history and captures are copied from `~/Pictures/SnagPak` (Windows: `%APPDATA%\SnagPak`) to `~/Pictures/Squibild`. The originals are not deleted or modified.
+- **Squibild 5.0.0**: new name across window titles, About, desktop entries, app ID, the `squibild` command, packages (.deb, AppImage, Flatpak, Snap, Windows), README and docs. The Python package directory is `squibild/`, and the library folder is `~/Pictures/Squibild`.
 - **New icon**: the teal squirrel holding a navy camera in a teal circle, with transparent background, in every size (PNG 16-512, `.ico`, SVG).
 - **Select persists**: Select stays the active tool through copy, paste, highlight, delete and clicking off a pasted image until another tool is chosen. Selecting an element switches to that element's tool.
 - **Canvas**: the Canvas tool is split into **Edit Canvas** (Crop to content, Expand +100 px per side, repeatable, and custom width and height) and **New Blank Canvas** (unchanged). The canvas edge is easier to grab, with a resize cursor on hover.

@@ -1,5 +1,5 @@
 """Headless verification: boots the real MainWindow with sample data and
-saves screenshots of earlier SnagPak v3 features:
+saves screenshots of earlier Squibild v3 features:
   - editor_v3_draw_callout.png: Float Draw (Spray Paint), Flat Draw (Chalk),
     Eraser transparent stroke on base image leaving floating items intact,
     Circle Callout with draggable tail + active inline text editing +

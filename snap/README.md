@@ -13,8 +13,6 @@ Files:
   `scripts/fetch_realesrgan.py` (~45 MiB) and staged under
   `lib/squibild/realesrgan`. AI Enhance works completely offline.
 
-The old command is kept for one release as the snap app `snagpak`, which snap exposes as `squibild.snagpak`. A bare `snagpak` command from the snap would need a Snap Store alias granted by the store.
-
 ## Build on Ubuntu 24.04 (or newer) with LXD
 
     sudo snap install snapcraft --classic

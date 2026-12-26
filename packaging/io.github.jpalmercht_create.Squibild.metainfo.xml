@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  AppStream metadata for Squibild (formerly SnagPak).
+  AppStream metadata for Squibild.
   The component ID and <launchable> use the Flathub app ID
   io.github.jpalmercht_create.Squibild (the Flatpak build installs the desktop entry
   as io.github.jpalmercht_create.Squibild.desktop). The .deb, install.sh and AppImage
@@ -15,7 +15,7 @@
   <summary>Capture, annotate and organize screenshots on Linux</summary>
   <description>
     <p>
-      Squibild (formerly SnagPak) is an open-source screen capture, annotation editor and capture
+      Squibild is an open-source screen capture, annotation editor and capture
       library for Linux, designed to work on both Wayland and X11 desktops. Press Print Screen,
       drag a box and release to capture a region instantly, then mark it up with arrows, shapes,
       callouts, numbered steps, text, freehand drawing, highlights, blur and stamps.
@@ -55,7 +55,6 @@
     <keyword>capture</keyword>
     <keyword>annotate</keyword>
     <keyword>squibild</keyword>
-    <keyword>snagpak</keyword>
   </keywords>
   <url type="homepage">https://github.com/jpalmercht-create/squibild</url>
   <url type="bugtracker">https://github.com/jpalmercht-create/squibild/issues</url>
@@ -109,9 +108,9 @@
     </release>
     <release version="5.0.0" date="2026-12-25">
       <description>
-        <p>Rebranded to Squibild with a teal squirrel icon, and a large editor update:</p>
+        <p>Squibild 5.0.0 with a teal squirrel icon, and a large editor update:</p>
         <ul>
-          <li>Full rebrand to Squibild across the app, CLI (`squibild`, with `snagpak` alias for one release), packages (.deb, AppImage, Flatpak, Snap, Windows), and default library folder (~/Pictures/Squibild). Existing SnagPak data is migrated non-destructively on first run.</li>
+          <li>Squibild name across the app, CLI (`squibild`), packages (.deb, AppImage, Flatpak, Snap, Windows), and default library folder (~/Pictures/Squibild).</li>
           <li>New teal squirrel Squibild icon at all package resolutions (PNG/ICO/SVG).</li>
           <li>Offline AI Enhance: Real-ESRGAN-ncnn-vulkan (realesr-animevideov3 + realesrgan-x4plus) bundled in every package (~45 MiB Linux / ~40 MiB Windows), with automatic Lanczos fallback when no Vulkan GPU is present. No internet required at runtime.</li>
           <li>Editor: drag-lift marquee selection, hover popup during drag, canvas edge grab, higher zoom, brush/eraser preview, crop-to-content, paste-larger prompt, live effect previews, Clarity/Brightness/Contrast/Opacity, persistent undo history, reassignable single-key tool hotkeys, live text size and font hover preview.</li>
@@ -120,7 +119,7 @@
     </release>
     <release version="4.0.0" date="2026-12-24">
       <description>
-        <p>Rebranded from SnapTray to SnagPak with a brand-new icon (superseded by Squibild 5.0.0).</p>
+        <p>Squibild 4.0.0 with a brand-new icon (superseded by the Squibild 5.0.0 icon).</p>
       </description>
     </release>
   </releases>

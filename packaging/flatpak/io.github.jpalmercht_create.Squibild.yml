@@ -34,7 +34,7 @@ finish-args:
   # (the Flathub linter flags an unnecessary --talk-name=org.freedesktop.portal.Desktop).
   # Capture library lives in ~/Pictures/Squibild
   - --filesystem=xdg-pictures/Squibild:create
-  # Also allow reading legacy SnagPak folder for first-run migration
+  # Also allow reading the legacy data folder for first-run migration
   - --filesystem=xdg-pictures/SnagPak:ro
 cleanup:
   - /include

@@ -1,6 +1,6 @@
 # Publishing Squibild on GitHub
 
-This guide walks through publishing Squibild (formerly SnagPak) release files on GitHub. Every command is plain copy-paste. The GitHub repository is still named `snagpak` for now, so the links below point at `jpalmercht-create/squibild`.
+This guide walks through publishing Squibild release files on GitHub. Every command is plain copy-paste.
 
 You need `git` and, optionally, the GitHub CLI (`gh`).
 

@@ -4,7 +4,7 @@
     python3 scripts/build_release.py [--out /workspace/squibild-release]
 
 Produces:
-  squibild_<version>_all.deb      /usr/bin/squibild (+ snagpak alias), /usr/lib/squibild/,
+  squibild_<version>_all.deb      /usr/bin/squibild (+ compatibility command alias), /usr/lib/squibild/,
                                   desktop, icons, metainfo, doc, bundled Real-ESRGAN
   squibild-<version>-linux.tar.gz source tree under squibild/ (without .venv, caches)
 """
@@ -133,7 +133,7 @@ Conflicts: snagpak
 Installed-Size: {installed_kb}
 Maintainer: Joseph Palmer
 Description: Capture, annotate and organize screenshots on Linux
- Squibild (formerly SnagPak) is an open-source screen capture tool with a full
+ Squibild is an open-source screen capture tool with a full
  annotation editor and a built-in capture library, for Wayland and X11 desktops.
  Includes offline AI Enhance via bundled Real-ESRGAN-ncnn-vulkan (~45 MiB).
 """

@@ -4,11 +4,9 @@
 
 # Squibild
 
-**Capture, annotate and organize screenshots on Linux and Windows.** Squibild (formerly SnagPak) is a free, open-source (MIT) screen capture tool with a full annotation editor and a built-in capture library. It is written in Python with Qt (PyQt6 on Linux, PyQt5 on Windows) and Pillow, works on **Linux (Wayland and X11)** and on **Windows 8.1, 10 and 11**.
+**Capture, annotate and organize screenshots on Linux and Windows.** Squibild is a free, open-source (MIT) screen capture tool with a full annotation editor and a built-in capture library. It is written in Python with Qt (PyQt6 on Linux, PyQt5 on Windows) and Pillow, works on **Linux (Wayland and X11)** and on **Windows 8.1, 10 and 11**.
 
-> Existing SnagPak users: on first launch Squibild copies your library, settings and undo history from `~/Pictures/SnagPak` (on Windows, `%APPDATA%\SnagPak`) into `~/Pictures/Squibild` without deleting or changing the originals. The old `snagpak` command still works as an alias for one release. The GitHub repository is still named `snagpak` for now.
-
-![Squibild 5.0 editor with tool hotkeys shown under each toolbar button](screenshots/squibild_editor_hotkeys.png)
+![Squibild 5.0 editor with the menu bar, toolbar and annotations](screenshots/squibild_editor_hotkeys.png)
 
 | Built-in stamp library | Vertical Cut Out |
 | --- | --- |
@@ -19,6 +17,10 @@
 | ![Clarity effect with live slider preview](screenshots/squibild_clarity_effect.png) | ![Enhance dialog showing offline AI super-resolution ready](screenshots/squibild_enhance_dialog.png) |
 
 ![Pixel grid at 3200% zoom with high-contrast scrollbars](screenshots/squibild_pixel_grid_zoom.png)
+
+| Text box with its edit popup on the right | Edit Canvas options |
+| --- | --- |
+| ![Text box selected with the edit popup to its right](screenshots/squibild_text_popup.png) | ![Edit Canvas options: Crop to Content, Expand and custom size](screenshots/squibild_edit_canvas.png) |
 
 ![Capture library with the sidebar on the right](screenshots/library_view.png)
 
@@ -55,17 +57,17 @@
 
 Download one of these from the [Releases](https://github.com/jpalmercht-create/squibild/releases) page:
 
-- `Squibild-5.0.0-windows-x64-setup.exe`: a per-user installer. Run it and follow the prompts; it does not need administrator rights. Start Squibild from the Start menu or the desktop shortcut.
-- `Squibild-5.0.0-windows-x64-portable.zip`: a portable build. Extract the zip anywhere and run `Squibild\Squibild.exe`.
+- `Squibild-5.0.5-windows-x64-setup.exe`: a per-user installer. Run it and follow the prompts; it does not need administrator rights. Start Squibild from the Start menu or the desktop shortcut.
+- `Squibild-5.0.5-windows-x64-portable.zip`: a portable build. Extract the zip anywhere and run `Squibild\Squibild.exe`.
 
 On Windows, <kbd>Print Screen</kbd> (or <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Print Screen</kbd>) starts a region capture globally, and captures are saved in `%USERPROFILE%\Pictures\Squibild`.
 
 ### Debian / Ubuntu / Linux Mint / Pop!_OS (.deb)
 
-Download `squibild_5.0.0_amd64.deb` from the [Releases](https://github.com/jpalmercht-create/squibild/releases) page, then:
+Download `squibild_5.0.5_amd64.deb` from the [Releases](https://github.com/jpalmercht-create/squibild/releases) page, then:
 
 ```bash
-sudo apt install ./squibild_5.0.0_amd64.deb
+sudo apt install ./squibild_5.0.5_amd64.deb
 squibild
 ```
 
@@ -73,17 +75,17 @@ To remove it: `sudo apt remove squibild`
 
 ### AppImage (portable, any distribution, no installation)
 
-Download `Squibild-5.0.0-x86_64.AppImage` from the [Releases](https://github.com/jpalmercht-create/squibild/releases) page. It bundles Python, PyQt6 and Pillow, so nothing else needs to be installed. Then:
+Download `Squibild-5.0.5-x86_64.AppImage` from the [Releases](https://github.com/jpalmercht-create/squibild/releases) page. It bundles Python, PyQt6 and Pillow, so nothing else needs to be installed. Then:
 
 ```bash
-chmod +x Squibild-5.0.0-x86_64.AppImage
-./Squibild-5.0.0-x86_64.AppImage
+chmod +x Squibild-5.0.5-x86_64.AppImage
+./Squibild-5.0.5-x86_64.AppImage
 ```
 
 If it does not start and complains about `libfuse.so.2` (newer Ubuntu releases no longer install FUSE 2 by default), either install it with `sudo apt install libfuse2t64` (or `libfuse2` on older releases) or run the AppImage without FUSE:
 
 ```bash
-./Squibild-5.0.0-x86_64.AppImage --appimage-extract-and-run
+./Squibild-5.0.5-x86_64.AppImage --appimage-extract-and-run
 ```
 
 Keep the `.AppImage` file in a permanent place (for example `~/Applications`), because the **Bind in GNOME (Wayland)** button in Settings points the Print Screen shortcut at the AppImage file itself. To remove it, just delete the file.
@@ -92,10 +94,10 @@ To build the AppImage yourself: `python3 scripts/build_appimage.py` (writes `Squ
 
 ### Universal installer (Ubuntu, Fedora, Arch, openSUSE and others)
 
-Download and extract `squibild-5.0.0-linux.tar.gz` from the [Releases](https://github.com/jpalmercht-create/squibild/releases) page, then:
+Download and extract `squibild-5.0.5-linux.tar.gz` from the [Releases](https://github.com/jpalmercht-create/squibild/releases) page, then:
 
 ```bash
-tar -xzf squibild-5.0.0-linux.tar.gz
+tar -xzf squibild-5.0.5-linux.tar.gz
 cd squibild
 ./install.sh --venv
 ~/.local/bin/squibild
@@ -188,7 +190,6 @@ squibild --capture window
 squibild --capture fullscreen
 squibild --library             # open the Library view
 squibild --version
-snagpak --version              # compatibility alias, kept for one release
 ```
 
 ## Development

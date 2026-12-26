@@ -22,13 +22,12 @@
 #   (~45 MiB). No network plug; AI Enhance works offline.
 # - Only "home" is added on top, so captures/settings in ~/Pictures/Squibild
 #   and files picked in Open/Export dialogs are reachable. No network plug.
-# - Command alias "snagpak" is kept for one release for muscle memory.
 name: squibild
 base: core24
 adopt-info: squibild
 summary: Capture, annotate and organize screenshots on Linux
 description: |
-  Squibild (formerly SnagPak) is an open-source screen capture, annotation
+  Squibild is an open-source screen capture, annotation
   editor and capture library for Linux, designed to work on both Wayland and
   X11 desktops. Press Print Screen, drag a box and release to capture a region
   instantly, then mark it up with arrows, shapes, callouts, numbered steps,
