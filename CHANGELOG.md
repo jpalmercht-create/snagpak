@@ -4,6 +4,23 @@ All notable changes to Squibild (formerly SnagPak, and before that SnapTray) are
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses [Semantic Versioning](https://semver.org/).
 
+## [5.0.1] - 2026-12-25
+
+### Fixed
+
+- **Canvas drag-resize highlight (F1)**: unified canvas handle/edge drag handling and ensured resize preview, edge highlight, marquee, and selection are always cleared after any manual canvas resize.
+- **Edit Canvas Expand (+100 px) button (F2)**: fixed Qt `clicked(bool)` signal passing `False` (0 px) as the expansion amount; clicking the button now adds 100 px per side reliably.
+- **Crash-proof AI Enhance (F3)**: runs Real-ESRGAN off the GUI thread in a subprocess with cancelable progress, a 90 s timeout, `-t 128` tiles for integrated GPUs, and an output-size safety cap; every failure falls back cleanly to Fast Lanczos mode with an explanatory message. Installed a global `sys.excepthook` that logs uncaught exceptions to `crash.log` instead of terminating the app.
+- **Drag-lift & arrow-nudge lag + top-left jump glitch (F5)**: added lightweight `MoveItemsCommand` (no PNG re-encoding per move/nudge, coalesced arrow nudges), cached `ImageItem` PNG bytes, and deferred autosave while a drag is in progress so items never jump to `(0, 0)`.
+
+### Changed
+
+- **Enhance "Keep original size" (F4)**: added a checkbox to upscale (AI or Fast) and Lanczos-downscale back to the original dimensions for cleaner detail at the same size.
+- **Toolbar button size & hotkey badges (F6)**: restored full toolbar button size and single-line labels; hotkeys now appear in tooltips and as compact corner badges without shrinking buttons.
+- **Menu bar replacing upper bar (F7)**: replaced the upper capture toolbar with a clean menu bar (`Capture`, `File`, `View`, `Settings`, `Help`) plus a compact **Capture** button at the start of the tool toolbar.
+- **Dedicated canvas zoom widget (F8)**: added a compact zoom overlay (`−`, editable `%`, `+`, `Fit`) anchored at the bottom-right corner of the canvas beside the scrollbars.
+- **WYSIWYG Text tool redesign (F9)**: click-and-drag draws a text box and immediately enters on-canvas `QGraphicsTextItem` WYSIWYG editing with auto-sizing to fit the box (also applied to Callout and Step). Clicking outside finishes editing and deselects without creating a new text item, and new text boxes always start with the default style.
+
 ## [5.0.0] - 2026-12-25
 
 ### Changed

@@ -65,6 +65,17 @@
     <binary>snagpak</binary>
   </provides>
   <releases>
+    <release version="5.0.1" date="2026-12-25">
+      <description>
+        <p>5.0.1 polish and stability fixes from Linux Wayland testing:</p>
+        <ul>
+          <li>Fixed canvas drag-resize highlight cleanup and the Edit Canvas Expand (+100 px) button.</li>
+          <li>Made AI Enhance crash-proof (background worker, cancelable progress, -t 128 iGPU tiles, output cap, automatic Fast fallback, global crash logger) and added a Keep original size option.</li>
+          <li>Eliminated drag-lift and arrow-nudge lag and fixed the mid-drag jump-to-top-left glitch.</li>
+          <li>Restored toolbar button sizes with corner hotkey badges, moved upper bar actions to a clean menu bar, added a bottom-right canvas zoom widget, and redesigned the Text tool for on-canvas WYSIWYG drag-to-create auto-fitting editing.</li>
+        </ul>
+      </description>
+    </release>
     <release version="5.0.0" date="2026-12-25">
       <description>
         <p>Rebranded to Squibild with a teal squirrel icon, and a large editor update:</p>
