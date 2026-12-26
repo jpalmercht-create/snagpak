@@ -2214,7 +2214,7 @@ class WysiwygTextEditor(QGraphicsTextItem):
 
     def selectAll(self) -> None:
         cur = self.textCursor()
-        cur.select(cur.SelectionType.Document)
+        cur.select(getattr(cur, 'SelectionType', cur).Document)
         self.setTextCursor(cur)
 
     def styleSheet(self) -> str:
@@ -2289,8 +2289,9 @@ class WysiwygTextEditor(QGraphicsTextItem):
         painter.restore()
         opt = QStyleOptionGraphicsItem(option)
         from .qt import QStyle
-        opt.state &= ~QStyle.StateFlag.State_HasFocus
-        opt.state &= ~QStyle.StateFlag.State_Selected
+        sf = getattr(QStyle, 'StateFlag', QStyle)
+        opt.state &= ~sf.State_HasFocus
+        opt.state &= ~sf.State_Selected
         super().paint(painter, opt, widget)
 
     def keyPressEvent(self, e):

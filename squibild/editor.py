@@ -2917,8 +2917,7 @@ class EditorWidget(QWidget):
     def _run_enhance_async(self, src: QImage, *, scale: int, strength: int,
                            mode: str, realesrgan_bin: str, keep_original_size: bool):
         """F3: Run Enhance off the GUI thread with cancelable progress and crash-proof fallback."""
-        from PyQt6.QtCore import QThread, pyqtSignal
-        from PyQt6.QtWidgets import QProgressDialog
+        from .qt import QProgressDialog, QThread, pyqtSignal
 
         class _EnhanceWorker(QThread):
             finished_result = pyqtSignal(object, object)

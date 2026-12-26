@@ -262,3 +262,6 @@ def __getattr__(name: str) -> Any:
             globals()[name] = val
             return val
     raise AttributeError(f"module 'squibild.qt' has no attribute {name!r}")
+
+QThread = QtCore.QThread
+QProgressDialog = QtWidgets.QProgressDialog

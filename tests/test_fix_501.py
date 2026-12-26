@@ -2,9 +2,7 @@
 from __future__ import annotations
 
 import pytest
-from PyQt6.QtTest import QTest
-
-from squibild.qt import QColor, QImage, QPointF, Qt
+from squibild.qt import QColor, QImage, QPointF, QTest, Qt
 from squibild.canvas import CanvasScene, CanvasView
 from squibild.config import Settings
 from squibild.editor import EditorWidget
@@ -99,10 +97,15 @@ def test_f3_enhance_crash_proof_fallback_and_tile_flag(qapp, tmp_path):
     assert "-t" in cmd
     assert cmd[cmd.index("-t") + 1] == "128"
 
-    # Fake crashing binary (exits with code 139 like SIGSEGV)
-    bad_bin = tmp_path / "realesrgan-ncnn-vulkan"
-    bad_bin.write_text("#!/bin/sh\necho 'vkQueueSubmit failed' >&2\nexit 139\n")
-    bad_bin.chmod(0o755)
+    # Fake crashing binary (exits with non-zero like SIGSEGV)
+    import sys
+    if sys.platform == "win32":
+        bad_bin = tmp_path / "realesrgan-ncnn-vulkan.bat"
+        bad_bin.write_text("@echo off\r\necho vkQueueSubmit failed 1>&2\r\nexit /b 139\r\n")
+    else:
+        bad_bin = tmp_path / "realesrgan-ncnn-vulkan"
+        bad_bin.write_text("#!/bin/sh\necho 'vkQueueSubmit failed' >&2\nexit 139\n")
+        bad_bin.chmod(0o755)
 
     img = _make_img(80, 60, "#336699")
     out, _off, info = effects.enhance_upscale_detailed(

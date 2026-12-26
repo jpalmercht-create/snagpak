@@ -939,7 +939,8 @@ class TextItem(RectItem):
             # Empty box: size nicely to ~68% of inner height
             return max(8, min(200, int(round(avail_h * 0.68))))
         lo, hi, best = 8, min(200, max(8, int(round(avail_h)))), 8
-        flags = int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop | Qt.TextFlag.TextWordWrap)
+        tf = getattr(Qt, 'TextFlag', Qt)
+        flags = int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop | tf.TextWordWrap)
         while lo <= hi:
             mid = (lo + hi) // 2
             f = QFont(self.font_family)
