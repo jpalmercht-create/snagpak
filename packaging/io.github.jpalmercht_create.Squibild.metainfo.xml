@@ -61,12 +61,11 @@
   <url type="vcs-browser">https://github.com/jpalmercht-create/squibild</url>
   <provides>
     <binary>squibild</binary>
-    <binary>snagpak</binary>
   </provides>
   <releases>
     <release version="5.0.6" date="2026-12-26">
       <description>
-        <p>5.0.6 adds a Back to Editor button at the top of the Library sidebar, and makes Cut Out with a gap follow the selected edge style (Saw Tooth, Wave Edge, Torn Paper, Blurred Edges) on both sides of the gap.</p>
+        <p>5.0.6 adds a Back to Editor button at the top of the Library sidebar and the Squibild squirrel logo to the Library sidebar and the empty Editor, makes Cut Out with a gap follow the selected edge style (Saw Tooth, Wave Edge, Torn Paper, Blurred Edges) on both sides of the gap, and makes Expand (+100 px) respect the Edit Canvas anchor, which now shows a short preview when selected.</p>
       </description>
     </release>
     <release version="5.0.5" date="2026-12-26">

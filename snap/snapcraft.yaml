@@ -23,7 +23,9 @@
 # - Only "home" is added on top, so captures/settings in ~/Pictures/Squibild
 #   and files picked in Open/Export dialogs are reachable. No network plug.
 name: squibild
+title: Squibild
 base: core24
+icon: snap/gui/icon.png
 adopt-info: squibild
 summary: Capture, annotate and organize screenshots on Linux
 description: |
@@ -52,6 +54,7 @@ license: MIT
 website: https://github.com/jpalmercht-create/squibild
 source-code: https://github.com/jpalmercht-create/squibild
 issues: https://github.com/jpalmercht-create/squibild/issues
+contact: https://github.com/jpalmercht-create/squibild/issues
 grade: stable
 confinement: strict
 
