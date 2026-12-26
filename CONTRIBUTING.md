@@ -5,8 +5,8 @@ Thanks for your interest in improving Squibild! Bug reports, ideas and pull requ
 ## Set up a development environment
 
 ```bash
-git clone https://github.com/jpalmercht-create/snagpak.git
-cd snagpak
+git clone https://github.com/jpalmercht-create/squibild.git
+cd squibild
 python3 -m venv .venv
 .venv/bin/pip install -r requirements-dev.txt
 ```

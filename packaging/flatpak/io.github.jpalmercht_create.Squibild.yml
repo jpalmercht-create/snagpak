@@ -15,7 +15,7 @@
 # git tag/commit (not a local directory) when submitting. Replace the "dir" source
 # with, for example:
 #   - type: git
-#     url: https://github.com/jpalmercht-create/snagpak.git
+#     url: https://github.com/jpalmercht-create/squibild.git
 #     tag: vX.Y.Z
 #     commit: <full commit hash of that tag>
 app-id: io.github.jpalmercht_create.Squibild

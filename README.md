@@ -53,7 +53,7 @@
 
 ### Windows 8.1 / 10 / 11 (installer or portable)
 
-Download one of these from the [Releases](https://github.com/jpalmercht-create/snagpak/releases) page:
+Download one of these from the [Releases](https://github.com/jpalmercht-create/squibild/releases) page:
 
 - `Squibild-5.0.0-windows-x64-setup.exe`: a per-user installer. Run it and follow the prompts; it does not need administrator rights. Start Squibild from the Start menu or the desktop shortcut.
 - `Squibild-5.0.0-windows-x64-portable.zip`: a portable build. Extract the zip anywhere and run `Squibild\Squibild.exe`.
@@ -62,7 +62,7 @@ On Windows, <kbd>Print Screen</kbd> (or <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Pr
 
 ### Debian / Ubuntu / Linux Mint / Pop!_OS (.deb)
 
-Download `squibild_5.0.0_amd64.deb` from the [Releases](https://github.com/jpalmercht-create/snagpak/releases) page, then:
+Download `squibild_5.0.0_amd64.deb` from the [Releases](https://github.com/jpalmercht-create/squibild/releases) page, then:
 
 ```bash
 sudo apt install ./squibild_5.0.0_amd64.deb
@@ -73,7 +73,7 @@ To remove it: `sudo apt remove squibild`
 
 ### AppImage (portable, any distribution, no installation)
 
-Download `Squibild-5.0.0-x86_64.AppImage` from the [Releases](https://github.com/jpalmercht-create/snagpak/releases) page. It bundles Python, PyQt6 and Pillow, so nothing else needs to be installed. Then:
+Download `Squibild-5.0.0-x86_64.AppImage` from the [Releases](https://github.com/jpalmercht-create/squibild/releases) page. It bundles Python, PyQt6 and Pillow, so nothing else needs to be installed. Then:
 
 ```bash
 chmod +x Squibild-5.0.0-x86_64.AppImage
@@ -92,7 +92,7 @@ To build the AppImage yourself: `python3 scripts/build_appimage.py` (writes `Squ
 
 ### Universal installer (Ubuntu, Fedora, Arch, openSUSE and others)
 
-Download and extract `squibild-5.0.0-linux.tar.gz` from the [Releases](https://github.com/jpalmercht-create/snagpak/releases) page, then:
+Download and extract `squibild-5.0.0-linux.tar.gz` from the [Releases](https://github.com/jpalmercht-create/squibild/releases) page, then:
 
 ```bash
 tar -xzf squibild-5.0.0-linux.tar.gz
@@ -115,8 +115,8 @@ The installer adds `~/.local/bin/squibild`, an app-grid entry, the app icon and 
 ### Run from source
 
 ```bash
-git clone https://github.com/jpalmercht-create/snagpak.git
-cd snagpak
+git clone https://github.com/jpalmercht-create/squibild.git
+cd squibild
 python3 -m venv .venv
 .venv/bin/pip install .
 .venv/bin/squibild

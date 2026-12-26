@@ -1,4 +1,4 @@
-# Snap package for Squibild (https://github.com/jpalmercht-create/snagpak).
+# Snap package for Squibild (https://github.com/jpalmercht-create/squibild).
 #
 # Build (Ubuntu 24.04 host, or GitHub Actions with snapcore/action-build):
 #   sudo snap install snapcraft --classic
@@ -50,9 +50,9 @@ description: |
     - A library sidebar organized by date, folder and tag, mirrored to real
       folders in ~/Pictures/Squibild.
 license: MIT
-website: https://github.com/jpalmercht-create/snagpak
-source-code: https://github.com/jpalmercht-create/snagpak
-issues: https://github.com/jpalmercht-create/snagpak/issues
+website: https://github.com/jpalmercht-create/squibild
+source-code: https://github.com/jpalmercht-create/squibild
+issues: https://github.com/jpalmercht-create/squibild/issues
 grade: stable
 confinement: strict
 

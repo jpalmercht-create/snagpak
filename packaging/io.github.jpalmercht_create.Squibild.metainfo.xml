@@ -39,11 +39,11 @@
   <screenshots>
     <screenshot type="default">
       <caption>Editor with an arrow, numbered steps, callouts and the library sidebar</caption>
-      <image>https://raw.githubusercontent.com/jpalmercht-create/snagpak/main/docs/screenshots/editor-annotations.png</image>
+      <image>https://raw.githubusercontent.com/jpalmercht-create/squibild/main/docs/screenshots/editor-annotations.png</image>
     </screenshot>
     <screenshot>
       <caption>Editing a selected callout with the floating edit box and Callout toolbar</caption>
-      <image>https://raw.githubusercontent.com/jpalmercht-create/snagpak/main/docs/screenshots/callout-editing.png</image>
+      <image>https://raw.githubusercontent.com/jpalmercht-create/squibild/main/docs/screenshots/callout-editing.png</image>
     </screenshot>
   </screenshots>
   <categories>
@@ -57,9 +57,9 @@
     <keyword>squibild</keyword>
     <keyword>snagpak</keyword>
   </keywords>
-  <url type="homepage">https://github.com/jpalmercht-create/snagpak</url>
-  <url type="bugtracker">https://github.com/jpalmercht-create/snagpak/issues</url>
-  <url type="vcs-browser">https://github.com/jpalmercht-create/snagpak</url>
+  <url type="homepage">https://github.com/jpalmercht-create/squibild</url>
+  <url type="bugtracker">https://github.com/jpalmercht-create/squibild/issues</url>
+  <url type="vcs-browser">https://github.com/jpalmercht-create/squibild</url>
   <provides>
     <binary>squibild</binary>
     <binary>snagpak</binary>
