@@ -104,7 +104,7 @@ class MainWindow(QMainWindow):
         tb.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         self.addToolBar(Qt.ToolBarArea.TopToolBarArea, tb)
         self.capture_bar = tb
-        brand = QLabel("<b style='color:white;font-size:12pt'>SnagPak</b>")
+        brand = QLabel("<b style='color:white;font-size:12pt'>Squibild</b>")
         tb.addWidget(brand)
         tb.addSeparator()
 
@@ -141,6 +141,8 @@ class MainWindow(QMainWindow):
             a.setCheckable(True)
             grp.addAction(a)
         tb.addAction("Settings", self.open_settings).setToolTip("Preferences: Print Screen shortcut, profiles, defaults")
+        self.act_about = tb.addAction("About", self.open_about)
+        self.act_about.setToolTip(f"About {APP_NAME}")
 
     def _fill_profiles(self):
         self.profile_combo.clear()
@@ -157,7 +159,8 @@ class MainWindow(QMainWindow):
             m.addAction("Capture Window", lambda: self.capture("window"))
             m.addAction("Capture Full Screen", lambda: self.capture("fullscreen"))
             m.addSeparator()
-            m.addAction("Show SnagPak", self._restore_window)
+            m.addAction("Show Squibild", self._restore_window)
+            m.addAction("About Squibild", self.open_about)
             m.addAction("Quit", QApplication.quit)
             t.setContextMenu(m)
             t.activated.connect(self._on_tray_activated)
@@ -262,6 +265,36 @@ class MainWindow(QMainWindow):
                 self.editor.close_capture(cid)
         self.library_view.refresh()
         self.editor.refresh_tray()
+
+    def create_about_dialog(self):
+        from .qt import QDialog, QVBoxLayout, QHBoxLayout, QDialogButtonBox
+        from .icons import app_logo_pixmap
+        dlg = QDialog(self)
+        dlg.setWindowTitle(f"About {APP_NAME}")
+        dlg.setMinimumWidth(380)
+        lay = QVBoxLayout(dlg)
+        row = QHBoxLayout()
+        pic = QLabel()
+        pic.setPixmap(app_logo_pixmap(96))
+        pic.setAlignment(Qt.AlignmentFlag.AlignTop)
+        row.addWidget(pic)
+        info = QLabel(
+            f"<h2 style='margin:0'>{APP_NAME}</h2>"
+            f"<p style='margin:4px 0'>Version {__version__}</p>"
+            f"<p>Open-source screen capture, annotation editor, and capture library "
+            f"for Linux (Wayland &amp; X11) and Windows.</p>"
+            f"<p style='color:#5f6368;font-size:11px'>MIT License — formerly SnagPak</p>"
+        )
+        info.setWordWrap(True)
+        row.addWidget(info, 1)
+        lay.addLayout(row)
+        btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok)
+        btns.accepted.connect(dlg.accept)
+        lay.addWidget(btns)
+        return dlg
+
+    def open_about(self):
+        qt_exec(self.create_about_dialog())
 
     def open_settings(self):
         hk_status = self._win_hotkey.status_message if self._win_hotkey is not None else ""

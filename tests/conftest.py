@@ -56,8 +56,10 @@ def qapp():
 
 @pytest.fixture
 def data_dir(tmp_path, monkeypatch):
-    monkeypatch.setenv("SNAGPAK_DATA_DIR", str(tmp_path / "data"))
-    return tmp_path / "data"
+    path = tmp_path / "data"
+    monkeypatch.setenv("SQUIBILD_DATA_DIR", str(path))
+    monkeypatch.setenv("SNAGPAK_DATA_DIR", str(path))
+    return path
 
 
 @pytest.fixture

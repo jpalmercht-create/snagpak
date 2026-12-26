@@ -359,7 +359,7 @@ def test_disk_mirroring_and_subfolder_queries(qapp, tmp_path):
 
 def test_default_storage_dir_is_pictures_snagpak(monkeypatch):
     monkeypatch.delenv("SNAGPAK_DATA_DIR", raising=False)
-    assert config.default_storage_dir() == Path.home() / "Pictures" / "SnagPak"
+    assert config.default_storage_dir() == Path.home() / "Pictures" / "Squibild"
 
 
 def test_sidebar_default_open_and_print_screen_shortcut(qapp, data_dir):

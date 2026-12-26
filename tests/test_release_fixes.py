@@ -70,14 +70,15 @@ def test_ipc_message_roundtrip():
 
 
 def test_ipc_default_name_and_env_override(monkeypatch):
+    monkeypatch.delenv("SQUIBILD_IPC_NAME", raising=False)
     monkeypatch.delenv("SNAGPAK_IPC_NAME", raising=False)
     if hasattr(os, "getuid"):
-        assert ipc.default_server_name() == f"snagpak-ipc-{os.getuid()}"
+        assert ipc.default_server_name() == f"squibild-ipc-{os.getuid()}"
     else:  # Windows
         import getpass
         import re
-        assert ipc.default_server_name() == "snagpak-ipc-" + re.sub(r"[^A-Za-z0-9_.-]", "_", getpass.getuser())
-    monkeypatch.setenv("SNAGPAK_IPC_NAME", "custom-name")
+        assert ipc.default_server_name() == "squibild-ipc-" + re.sub(r"[^A-Za-z0-9_.-]", "_", getpass.getuser())
+    monkeypatch.setenv("SQUIBILD_IPC_NAME", "custom-name")
     assert ipc.default_server_name() == "custom-name"
 
 
@@ -126,8 +127,8 @@ def _launch(args, env, timeout=20):
 
 def test_second_launch_forwards_to_running_instance_and_exits(qapp, tmp_path):
     name = f"snagpak-proc-{os.getpid()}"
-    env = dict(os.environ, QT_QPA_PLATFORM="offscreen", SNAGPAK_IPC_NAME=name,
-               SNAGPAK_DATA_DIR=str(tmp_path / "primary"))
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen", SQUIBILD_IPC_NAME=name, SNAGPAK_IPC_NAME=name,
+               SQUIBILD_DATA_DIR=str(tmp_path / "primary"), SNAGPAK_DATA_DIR=str(tmp_path / "primary"))
     primary = subprocess.Popen([sys.executable, "-m", "snagpak"], cwd=ROOT, env=env,
                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     try:

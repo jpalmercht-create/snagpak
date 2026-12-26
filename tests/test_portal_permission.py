@@ -29,7 +29,7 @@ def test_permission_uses_qtdbus_first(monkeypatch):
     monkeypatch.setattr(cap, "_permission_via_qtdbus", lambda app, t: calls.append(("qt", app)) or True)
     monkeypatch.setattr(cap, "_permission_via_gdbus", lambda app, t: calls.append(("gdbus", app)) or True)
     assert cap.ensure_portal_screenshot_permission() is True
-    assert calls == [("qt", "snagpak")]
+    assert calls == [("qt", "squibild")]
 
 
 def test_permission_falls_back_to_gdbus(monkeypatch):
@@ -42,10 +42,10 @@ def test_permission_falls_back_to_gdbus(monkeypatch):
         return subprocess.CompletedProcess(cmd, 0, "()", "")
     monkeypatch.setattr(cap.shutil, "which", lambda n: "/usr/bin/gdbus" if n == "gdbus" else None)
     monkeypatch.setattr(cap.subprocess, "run", fake_run)
-    assert cap.ensure_portal_screenshot_permission("snagpak") is True
+    assert cap.ensure_portal_screenshot_permission("squibild") is True
     cmd = seen["cmd"]
-    assert cmd[-6:] == ["SetPermission", "screenshot", "true", "screenshot", "snagpak", "['yes']"] or \
-        cmd[-5:] == ["screenshot", "true", "screenshot", "snagpak", "['yes']"]
+    assert cmd[-6:] == ["SetPermission", "screenshot", "true", "screenshot", "squibild", "['yes']"] or \
+        cmd[-5:] == ["screenshot", "true", "screenshot", "squibild", "['yes']"]
     assert "org.freedesktop.impl.portal.PermissionStore" in cmd
     assert seen["timeout"] == 2.0
 
@@ -91,7 +91,7 @@ def test_silent_grab_grants_permission_before_retry(qapp, monkeypatch):
     flag = {"granted": False}
     order = []
 
-    def grant(app_id="snagpak"):
+    def grant(app_id="squibild"):
         order.append(app_id)
         flag["granted"] = True
         return True
@@ -99,7 +99,7 @@ def test_silent_grab_grants_permission_before_retry(qapp, monkeypatch):
     portal = Portal(flag)
     img, name = cap.grab_fullscreen_silent(cap.CaptureEngine(backends={"portal": portal}))
     assert name == "portal" and img is not None and not img.isNull()
-    assert order == ["snagpak"]
+    assert order == ["squibild"]
     assert portal.calls == [("fullscreen", False), ("fullscreen", False)]
 
 

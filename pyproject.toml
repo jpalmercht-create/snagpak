@@ -3,9 +3,9 @@ requires = ["setuptools>=61"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "snagpak"
-version = "4.0.0"
-description = "Screen capture, annotation editor and capture library for Linux (Wayland-friendly)"
+name = "squibild"
+version = "5.0.0"
+description = "Screen capture, annotation editor and capture library for Linux (Wayland-friendly) and Windows"
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.10"
@@ -15,6 +15,7 @@ dependencies = ["PyQt6>=6.4", "Pillow>=9.0"]
 dev = ["pytest>=7"]
 
 [project.scripts]
+squibild = "snagpak.app:main"
 snagpak = "snagpak.app:main"
 
 [tool.setuptools]

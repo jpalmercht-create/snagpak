@@ -328,7 +328,7 @@ def test_gnome_print_screen_uses_appimage_path(monkeypatch):
     cmds = config.gnome_print_screen_commands()
     assert ["gsettings", "set",
             "org.gnome.settings-daemon.plugins.media-keys.custom-keybinding:"
-            "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/snagpak/",
+            "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/squibild/",
             "command", "/home/joe/Apps/SnagPak-3.4.1-x86_64.AppImage --capture region"] in cmds
 
 
@@ -336,6 +336,7 @@ def test_gnome_print_screen_appimage_explicit_command_wins(monkeypatch):
     from snagpak import config
     monkeypatch.setenv("APPIMAGE", "/home/joe/Apps/SnagPak.AppImage")
     cmds = config.gnome_print_screen_commands("snagpak --capture region")
+    # Explicit command argument wins unchanged (including legacy snagpak alias).
     assert any(c[-2:] == ["command", "snagpak --capture region"] for c in cmds)
 
 
@@ -344,6 +345,7 @@ def test_gnome_print_screen_without_appimage_unchanged(monkeypatch):
     from pathlib import Path
     from snagpak import config
     monkeypatch.delenv("APPIMAGE", raising=False)
-    expected = shutil.which("snagpak") or str(Path.home() / ".local" / "bin" / "snagpak")
+    expected = (shutil.which("squibild") or shutil.which("snagpak")
+                or str(Path.home() / ".local" / "bin" / "squibild"))
     cmds = config.gnome_print_screen_commands()
     assert any(c[-2:] == ["command", f"{expected} --capture region"] for c in cmds)

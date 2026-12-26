@@ -255,8 +255,8 @@ def test_windows_config_paths_and_gnome_guard(monkeypatch, tmp_path):
     monkeypatch.setattr(sys, "platform", "win32")
     monkeypatch.delenv("SNAGPAK_DATA_DIR", raising=False)
     monkeypatch.setenv("APPDATA", str(tmp_path))
-    assert cfg.Settings.config_dir() == tmp_path / "SnagPak"
-    assert cfg.Settings.path() == tmp_path / "SnagPak" / "settings.json"
+    assert cfg.Settings.config_dir() == tmp_path / "Squibild"
+    assert cfg.Settings.path() == tmp_path / "Squibild" / "settings.json"
     ok, msg = cfg.configure_gnome_print_screen()
     assert not ok and "Linux" in msg
 
@@ -287,13 +287,13 @@ def test_build_windows_icon_version_and_zip(tmp_path):
 
     ver_file = mod.write_version_info("3.4.8", tmp_path / "ver.txt")
     txt = ver_file.read_text(encoding="utf-8")
-    assert "(3, 4, 8, 0)" in txt and "SnagPak.exe" in txt
+    assert "(3, 4, 8, 0)" in txt and "Squibild.exe" in txt
 
     fake_bundle = tmp_path / "bundle"
     fake_bundle.mkdir()
-    (fake_bundle / "SnagPak.exe").write_bytes(b"MZ-fake")
+    (fake_bundle / "Squibild.exe").write_bytes(b"MZ-fake")
     (fake_bundle / "Qt5Core.dll").write_bytes(b"dll")
     zp = mod.build_portable_zip(fake_bundle, "3.4.8", tmp_path)
-    assert zp.name == "SnagPak-3.4.8-windows-x64-portable.zip"
+    assert zp.name == "Squibild-3.4.8-windows-x64-portable.zip"
     with zipfile.ZipFile(zp) as zf:
-        assert sorted(zf.namelist()) == ["SnagPak/Qt5Core.dll", "SnagPak/SnagPak.exe"]
+        assert sorted(zf.namelist()) == ["Squibild/Qt5Core.dll", "Squibild/Squibild.exe"]

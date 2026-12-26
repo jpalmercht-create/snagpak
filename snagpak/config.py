@@ -10,13 +10,79 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 
-def default_storage_dir() -> Path:
+def legacy_storage_dir() -> Path:
     return Path.home() / "Pictures" / "SnagPak"
 
 
+def default_storage_dir() -> Path:
+    return Path.home() / "Pictures" / "Squibild"
+
+
+def migrate_from_snagpak(old_dir: Path | None = None, new_dir: Path | None = None) -> bool:
+    """First-run migration: copy existing SnagPak settings, library, history and captures
+    into Squibild's folder without deleting or modifying the original SnagPak data.
+    Returns True if a migration was performed.
+    """
+    src = Path(old_dir) if old_dir is not None else legacy_storage_dir()
+    dst = Path(new_dir) if new_dir is not None else default_storage_dir()
+    if src == dst or not src.is_dir():
+        return False
+    if (dst / "settings.json").exists() or (dst / "library.db").exists() or (dst / ".migrated_from_snagpak").exists():
+        return False
+    dst.mkdir(parents=True, exist_ok=True)
+    copied_any = False
+    for entry in src.iterdir():
+        target = dst / entry.name
+        if target.exists():
+            continue
+        try:
+            if entry.is_dir():
+                shutil.copytree(entry, target)
+            else:
+                shutil.copy2(entry, target)
+            copied_any = True
+        except OSError:
+            pass
+    if copied_any:
+        old_s, new_s = str(src), str(dst)
+        sp = dst / "settings.json"
+        if sp.exists():
+            try:
+                raw = json.loads(sp.read_text(encoding="utf-8"))
+                if isinstance(raw, dict) and isinstance(raw.get("save_folder"), str) and raw["save_folder"].startswith(old_s):
+                    raw["save_folder"] = new_s + raw["save_folder"][len(old_s):]
+                    sp.write_text(json.dumps(raw, indent=2), encoding="utf-8")
+            except Exception:
+                pass
+        dbp = dst / "library.db"
+        if dbp.exists():
+            try:
+                import sqlite3
+                con = sqlite3.connect(str(dbp))
+                rows = con.execute("SELECT id, image_path, thumb_path FROM captures").fetchall()
+                for cid, ip, tp in rows:
+                    nip = (new_s + ip[len(old_s):]) if isinstance(ip, str) and ip.startswith(old_s) else ip
+                    ntp = (new_s + tp[len(old_s):]) if isinstance(tp, str) and tp.startswith(old_s) else tp
+                    if nip != ip or ntp != tp:
+                        con.execute("UPDATE captures SET image_path = ?, thumb_path = ? WHERE id = ?", (nip, ntp, cid))
+                con.commit()
+                con.close()
+            except Exception:
+                pass
+        try:
+            (dst / ".migrated_from_snagpak").write_text("migrated\n", encoding="utf-8")
+        except OSError:
+            pass
+    return copied_any
+
+
 def data_dir() -> Path:
-    env = os.environ.get("SNAGPAK_DATA_DIR")
-    base = Path(env) if env else default_storage_dir()
+    env = os.environ.get("SQUIBILD_DATA_DIR") or os.environ.get("SNAGPAK_DATA_DIR")
+    if env:
+        base = Path(env)
+    else:
+        migrate_from_snagpak()
+        base = default_storage_dir()
     base.mkdir(parents=True, exist_ok=True)
     return base
 
@@ -190,13 +256,19 @@ class Settings:
 
     @classmethod
     def config_dir(cls) -> Path:
-        env = os.environ.get("SNAGPAK_DATA_DIR")
+        env = os.environ.get("SQUIBILD_DATA_DIR") or os.environ.get("SNAGPAK_DATA_DIR")
         if env:
             base = Path(env)
         elif sys.platform == "win32":
             appdata = os.environ.get("APPDATA")
-            base = (Path(appdata) / "SnagPak") if appdata else default_storage_dir()
+            if appdata:
+                migrate_from_snagpak(Path(appdata) / "SnagPak", Path(appdata) / "Squibild")
+                base = Path(appdata) / "Squibild"
+            else:
+                migrate_from_snagpak()
+                base = default_storage_dir()
         else:
+            migrate_from_snagpak()
             base = default_storage_dir()
         base.mkdir(parents=True, exist_ok=True)
         return base
@@ -233,7 +305,7 @@ class Settings:
 
 def gnome_print_screen_commands(command: str | None = None, binding: str = "Print") -> list[list[str]]:
     """Return the gsettings commands that bind Print Screen to SnagPak on GNOME."""
-    snagpak_bin = shutil.which("snagpak") or str(Path.home() / ".local" / "bin" / "snagpak")
+    snagpak_bin = (shutil.which("squibild") or shutil.which("snagpak") or str(Path.home() / ".local" / "bin" / "squibild"))
     appimage = os.environ.get("APPIMAGE")
     if command is None and appimage:
         # Running from an AppImage: bind the shortcut to the AppImage file itself,
@@ -246,15 +318,15 @@ def gnome_print_screen_commands(command: str | None = None, binding: str = "Prin
         # Running from the snap: inside the sandbox the snagpak command resolves
         # to a path under /snap/snagpak/<rev>/ that GNOME cannot execute.
         # GNOME must launch the host-visible snap command instead.
-        snap_name = os.environ.get("SNAP_INSTANCE_NAME") or os.environ.get("SNAP_NAME") or "snagpak"
+        snap_name = os.environ.get("SNAP_INSTANCE_NAME") or os.environ.get("SNAP_NAME") or "squibild"
         snagpak_bin = f"/snap/bin/{snap_name}"
     cmd = command or f"{snagpak_bin} --capture region"
-    slot = "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/snagpak/"
+    slot = "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/squibild/"
     schema = f"org.gnome.settings-daemon.plugins.media-keys.custom-keybinding:{slot}"
     return [
         ["gsettings", "set", "org.gnome.shell.keybindings", "show-screenshot-ui", "[]"],
         ["gsettings", "set", "org.gnome.shell.keybindings", "screenshot", "[]"],
-        ["gsettings", "set", schema, "name", "SnagPak Capture"],
+        ["gsettings", "set", schema, "name", "Squibild Capture"],
         ["gsettings", "set", schema, "command", cmd],
         ["gsettings", "set", schema, "binding", binding],
     ]
@@ -266,7 +338,7 @@ def configure_gnome_print_screen(command: str | None = None, binding: str = "Pri
         return False, "GNOME shortcut setup is only available on Linux GNOME desktops."
     if not shutil.which("gsettings"):
         return False, "gsettings not found on PATH (only available on GNOME desktops)."
-    slot = "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/snagpak/"
+    slot = "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/squibild/"
     try:
         cur = subprocess.run(
             ["gsettings", "get", "org.gnome.settings-daemon.plugins.media-keys", "custom-keybindings"],
@@ -291,6 +363,6 @@ def configure_gnome_print_screen(command: str | None = None, binding: str = "Pri
         )
         for cmd in gnome_print_screen_commands(command, binding):
             subprocess.run(cmd, check=False, capture_output=True, text=True, timeout=10)
-        return True, f"Bound {binding} to SnagPak in GNOME Settings."
+        return True, f"Bound {binding} to Squibild in GNOME Settings."
     except Exception as exc:
         return False, f"Could not update GNOME shortcut: {exc}"

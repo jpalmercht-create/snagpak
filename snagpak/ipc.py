@@ -18,7 +18,7 @@ WRITE_TIMEOUT_MS = 1000
 
 
 def default_server_name() -> str:
-    override = os.environ.get("SNAGPAK_IPC_NAME")
+    override = os.environ.get("SQUIBILD_IPC_NAME") or os.environ.get("SNAGPAK_IPC_NAME")
     if override:
         return override
     try:
@@ -31,7 +31,7 @@ def default_server_name() -> str:
         except Exception:
             user = os.environ.get("USERNAME") or "user"
         uid = re.sub(r"[^A-Za-z0-9_.-]", "_", user)
-    return f"snagpak-ipc-{uid}"
+    return f"squibild-ipc-{uid}"
 
 
 def encode_message(capture: str | None = None, delay: int = 0, library: bool = False) -> bytes:

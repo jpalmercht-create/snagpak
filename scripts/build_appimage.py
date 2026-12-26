@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Build a portable SnagPak AppImage (x86_64) with PyInstaller + appimagetool.
+"""Build a portable Squibild AppImage (x86_64) with PyInstaller + appimagetool.
 
-    python3 scripts/build_appimage.py [--out /workspace/snagpak-release]
+    python3 scripts/build_appimage.py [--out /workspace/squibild-release]
 
 What it does:
   1. Picks a Python that ships a shared libpython (PyInstaller needs one). The
@@ -13,11 +13,11 @@ What it does:
      iconengines, imageformats) and Pillow, excluding unused Qt modules.
   3. Assembles an AppDir (AppRun, desktop entry, 256x256 icon, AppStream
      metainfo) and runs the official appimagetool (cached in /tmp).
-  4. Writes <out>/SnagPak-<version>-x86_64.AppImage and updates
+  4. Writes <out>/Squibild-<version>-x86_64.AppImage and updates
      <out>/SHA256SUMS.txt.
 
 All temporary files (PyInstaller build/dist, AppDir, build venv) live in the
-work dir (default /tmp/snagpak-appimage), never inside the repository.
+work dir (default /tmp/squibild-appimage), never inside the repository.
 """
 from __future__ import annotations
 
@@ -52,10 +52,13 @@ EXCLUDED_MODULES = [
 ]
 
 APPRUN = """#!/bin/sh
-# SnagPak AppImage launcher
+# Squibild AppImage launcher
 HERE="$(dirname "$(readlink -f "$0")")"
 APPDIR="${APPDIR:-$HERE}"
-BUNDLE="$APPDIR/usr/bin/snagpak"
+BUNDLE="$APPDIR/usr/bin/squibild"
+if [ -d "$APPDIR/usr/lib/squibild/realesrgan" ]; then
+  export SQUIBILD_REALESRGAN_DIR="$APPDIR/usr/lib/squibild/realesrgan"
+fi
 # Help Qt find the bundled platform plugins (wayland, xcb, offscreen), icon engines
 # and image formats. Qt still auto-detects Wayland vs X11 exactly as usual.
 for p in "$BUNDLE/_internal/PyQt6/Qt6/plugins" "$BUNDLE/PyQt6/Qt6/plugins"; do
@@ -64,7 +67,7 @@ for p in "$BUNDLE/_internal/PyQt6/Qt6/plugins" "$BUNDLE/PyQt6/Qt6/plugins"; do
     break
   fi
 done
-exec "$BUNDLE/snagpak" "$@"
+exec "$BUNDLE/squibild" "$@"
 """
 
 
@@ -137,7 +140,7 @@ def pyinstaller(py: Path, work: Path) -> Path:
     dist, build, spec = work / "dist", work / "build", work / "spec"
     for d in (dist, build):
         shutil.rmtree(d, ignore_errors=True)
-    cmd = [py, "-m", "PyInstaller", "--noconfirm", "--clean", "--onedir", "--name", "snagpak",
+    cmd = [py, "-m", "PyInstaller", "--noconfirm", "--clean", "--onedir", "--name", "squibild",
            "--paths", ROOT, "--add-data", f"{ROOT / 'snagpak' / 'logo.png'}:snagpak", "--distpath", dist, "--workpath", build, "--specpath", spec]
     for h in HIDDEN_IMPORTS:
         cmd += ["--hidden-import", h]
@@ -151,8 +154,8 @@ def pyinstaller(py: Path, work: Path) -> Path:
            if k not in ("LD_LIBRARY_PATH", "QT_PLUGIN_PATH", "QT_QPA_PLATFORM_PLUGIN_PATH",
                         "APPDIR", "APPIMAGE", "PYTHONPATH", "PYTHONHOME")}
     run(cmd, cwd=ROOT, env=env)
-    out = dist / "snagpak"
-    if not (out / "snagpak").exists():
+    out = dist / "squibild"
+    if not (out / "squibild").exists():
         raise SystemExit("PyInstaller output missing")
     prune(out)
     verify_bundle(out)
@@ -160,7 +163,7 @@ def pyinstaller(py: Path, work: Path) -> Path:
 
 
 def prune(bundle: Path) -> None:
-    """Drop files SnagPak never uses to keep the AppImage small."""
+    """Drop files Squibild never uses to keep the AppImage small."""
     internal = bundle / "_internal"
     shutil.rmtree(internal / "PyQt6" / "Qt6" / "translations", ignore_errors=True)
     plugins = internal / "PyQt6" / "Qt6" / "plugins"
@@ -197,7 +200,7 @@ def verify_bundle(bundle: Path) -> None:
 
 
 def make_icon(dest: Path) -> None:
-    src = ROOT / "assets" / "snagpak-256.png"
+    src = ROOT / "assets" / "squibild-256.png"
     if src.exists():
         shutil.copy2(src, dest)
         return
@@ -206,40 +209,49 @@ def make_icon(dest: Path) -> None:
             "img=QImage(256,256,QImage.Format.Format_ARGB32_Premultiplied);img.fill(Qt.GlobalColor.transparent);"
             "p=QPainter(img);QSvgRenderer(sys.argv[1]).render(p);p.end();img.save(sys.argv[2])")
     env = dict(os.environ, QT_QPA_PLATFORM="offscreen")
-    run([sys.executable, "-c", code, ROOT / "assets" / "snagpak.svg", dest], env=env)
+    run([sys.executable, "-c", code, ROOT / "assets" / "squibild.svg", dest], env=env)
 
 
 def assemble_appdir(bundle: Path, work: Path) -> Path:
     appdir = work / "AppDir"
     shutil.rmtree(appdir, ignore_errors=True)
     (appdir / "usr" / "bin").mkdir(parents=True)
-    shutil.copytree(bundle, appdir / "usr" / "bin" / "snagpak", symlinks=True)
+    shutil.copytree(bundle, appdir / "usr" / "bin" / "squibild", symlinks=True)
+    # Offline Real-ESRGAN AI Enhance (~45 MiB), fetched at build time.
+    esr_dest = appdir / "usr" / "lib" / "squibild" / "realesrgan"
+    run([sys.executable, ROOT / "scripts" / "fetch_realesrgan.py",
+         "--platform", "linux", "--dest", esr_dest])
+    # Also place next to the frozen binary so _MEIPASS-adjacent lookup works.
+    esr_bundle = appdir / "usr" / "bin" / "squibild" / "realesrgan"
+    if esr_bundle.exists():
+        shutil.rmtree(esr_bundle)
+    shutil.copytree(esr_dest, esr_bundle)
     apprun = appdir / "AppRun"
     apprun.write_text(APPRUN)
     apprun.chmod(0o755)
-    shutil.copy2(ROOT / "packaging" / "snagpak.desktop", appdir / "snagpak.desktop")
+    shutil.copy2(ROOT / "packaging" / "squibild.desktop", appdir / "squibild.desktop")
     apps = appdir / "usr" / "share" / "applications"
     apps.mkdir(parents=True)
-    shutil.copy2(ROOT / "packaging" / "snagpak.desktop", apps / "snagpak.desktop")
-    make_icon(appdir / "snagpak.png")
+    shutil.copy2(ROOT / "packaging" / "squibild.desktop", apps / "squibild.desktop")
+    make_icon(appdir / "squibild.png")
     icons = appdir / "usr" / "share" / "icons" / "hicolor" / "256x256" / "apps"
     icons.mkdir(parents=True)
-    shutil.copy2(appdir / "snagpak.png", icons / "snagpak.png")
+    shutil.copy2(appdir / "squibild.png", icons / "squibild.png")
     svg_dir = appdir / "usr" / "share" / "icons" / "hicolor" / "scalable" / "apps"
     svg_dir.mkdir(parents=True)
-    shutil.copy2(ROOT / "assets" / "snagpak.svg", svg_dir / "snagpak.svg")
+    shutil.copy2(ROOT / "assets" / "squibild.svg", svg_dir / "squibild.svg")
     (appdir / ".DirIcon").unlink(missing_ok=True)
-    shutil.copy2(appdir / "snagpak.png", appdir / ".DirIcon")
+    shutil.copy2(appdir / "squibild.png", appdir / ".DirIcon")
     meta = appdir / "usr" / "share" / "metainfo"
     meta.mkdir(parents=True)
-    # The AppImage ships snagpak.desktop, so point <launchable> at that desktop file.
-    meta_text = (ROOT / "packaging" / "io.github.jpalmercht_create.SnagPak.metainfo.xml").read_text()
+    # The AppImage ships squibild.desktop, so point <launchable> at that desktop file.
+    meta_text = (ROOT / "packaging" / "io.github.jpalmercht_create.Squibild.metainfo.xml").read_text()
     meta_text = meta_text.replace(
-        '<launchable type="desktop-id">io.github.jpalmercht_create.SnagPak.desktop</launchable>',
-        '<launchable type="desktop-id">snagpak.desktop</launchable>')
-    (meta / "io.github.jpalmercht_create.SnagPak.metainfo.xml").write_text(meta_text)
+        '<launchable type="desktop-id">io.github.jpalmercht_create.Squibild.desktop</launchable>',
+        '<launchable type="desktop-id">squibild.desktop</launchable>')
+    (meta / "io.github.jpalmercht_create.Squibild.metainfo.xml").write_text(meta_text)
     if shutil.which("desktop-file-validate"):
-        run(["desktop-file-validate", appdir / "snagpak.desktop"])
+        run(["desktop-file-validate", appdir / "squibild.desktop"])
     return appdir
 
 
@@ -272,8 +284,8 @@ def update_sums(out: Path, appimage: Path) -> None:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--out", default="/workspace/snagpak-release")
-    ap.add_argument("--work", default="/tmp/snagpak-appimage")
+    ap.add_argument("--out", default="/workspace/squibild-release")
+    ap.add_argument("--work", default="/tmp/squibild-appimage")
     args = ap.parse_args()
     arch = platform.machine()
     if arch != "x86_64":
@@ -290,7 +302,7 @@ def main() -> int:
     bundle = pyinstaller(py, work)
     appdir = assemble_appdir(bundle, work)
     tool = get_appimagetool()
-    target = out / f"SnagPak-{ver}-x86_64.AppImage"
+    target = out / f"Squibild-{ver}-x86_64.AppImage"
     target.unlink(missing_ok=True)
     env = dict(os.environ, APPIMAGE_EXTRACT_AND_RUN="1", ARCH="x86_64")
     run([tool, "--no-appstream", appdir, target], env=env, cwd=work)

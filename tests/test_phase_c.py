@@ -84,7 +84,9 @@ def test_19_enhance_upscale_2x_and_4x_and_dialog(qapp):
     dlg = EnhanceDialog(im)
     assert dlg.scale_factor() == 2
     assert dlg.strength() == 60
-    assert "realesrgan-ncnn-vulkan" in dlg.info_label.text() or "AI mode ready" in dlg.info_label.text()
+    info = dlg.info_label.text()
+    assert ("realesrgan-ncnn-vulkan" in info or "AI" in info or "Lanczos" in info)
+    assert "offline" in info.lower() or "Lanczos" in info
 
 
 def test_effects_menu_has_all_phase_c_entries(qapp, tmp_path, monkeypatch):

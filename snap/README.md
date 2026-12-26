@@ -1,36 +1,42 @@
-# SnagPak snap
+# Squibild snap
 
 Files:
 
-- `snap/snapcraft.yaml`: core24, strict confinement, `gnome` extension, `home` plug.
-- `snap/gui/snagpak.desktop`: launcher entry (copy of `packaging/snagpak.desktop`).
-- `snap/gui/icon.png`: 256x256 icon.
-- `snap/local/snagpak-launch`: launcher that sets PYTHONPATH, QT_PLUGIN_PATH and
-  points `SNAGPAK_DATA_DIR` at `~/Pictures/SnagPak` in the real home folder
-  (snapd remaps HOME to `~/snap/snagpak/<rev>`).
+- `snap/snapcraft.yaml`: core24, strict confinement, `gnome` extension (opengl /
+  Vulkan for bundled Real-ESRGAN), `home` plug. No network plug.
+- `snap/gui/squibild.desktop`: launcher entry (copy of `packaging/squibild.desktop`).
+- `snap/gui/icon.png`: 512x512 teal squirrel icon.
+- `snap/local/squibild-launch`: launcher that sets PYTHONPATH, QT_PLUGIN_PATH,
+  `SQUIBILD_REALESRGAN_DIR` and points `SQUIBILD_DATA_DIR` at `~/Pictures/Squibild`
+  in the real home folder (snapd remaps HOME to `~/snap/squibild/<rev>`).
+- Real-ESRGAN-ncnn-vulkan (+ models) is fetched at build time by
+  `scripts/fetch_realesrgan.py` (~45 MiB) and staged under
+  `lib/squibild/realesrgan`. AI Enhance works completely offline.
+
+The `snagpak` app command is kept as an alias for one release.
 
 ## Build on Ubuntu 24.04 (or newer) with LXD
 
     sudo snap install snapcraft --classic
     sudo snap install lxd && sudo lxd init --auto
     snapcraft pack
-    sudo snap install --dangerous ./snagpak_4.0.0_amd64.snap
-    snagpak --version
+    sudo snap install --dangerous ./squibild_5.0.0_amd64.snap
+    squibild --version
 
 Or build on GitHub: run the "Snap" workflow (Actions tab, "Snap", "Run workflow")
-and download the `snagpak-snap` artifact.
+and download the `squibild-snap` artifact.
 
-## Publish (after registering the name "snagpak")
+## Publish (after registering the name "squibild")
 
 Manual upload from Ubuntu:
 
     snapcraft login
-    snapcraft upload --release=edge snagpak_4.0.0_amd64.snap
+    snapcraft upload --release=edge squibild_5.0.0_amd64.snap
 
 GitHub Actions publishing: export credentials limited to this snap and store them
 as the repository secret `SNAPCRAFT_STORE_CREDENTIALS`:
 
-    snapcraft export-login --snaps=snagpak --acls=package_access,package_push,package_update,package_release exported.txt
+    snapcraft export-login --snaps=squibild --acls=package_access,package_push,package_update,package_release exported.txt
 
 Then add this step after the build step in `.github/workflows/snap.yml`:
 
@@ -40,11 +46,3 @@ Then add this step after the build step in `.github/workflows/snap.yml`:
       with:
         snap: ${{ steps.build.outputs.snap }}
         release: edge
-
-## Notes
-
-- GNOME Print Screen: the in-app shortcut setup binds `/snap/bin/snagpak --capture region`.
-  If it cannot write GNOME settings from inside the snap, set the custom shortcut
-  manually to `/snap/bin/snagpak --capture region`.
-- Screenshots use the XDG Desktop Portal over QtDBus. The portal exports the
-  screenshot through the document portal for sandboxed apps.

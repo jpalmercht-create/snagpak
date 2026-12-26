@@ -1,10 +1,10 @@
-# Snap package for SnagPak (https://github.com/jpalmercht-create/snagpak).
+# Snap package for Squibild (https://github.com/jpalmercht-create/snagpak).
 #
 # Build (Ubuntu 24.04 host, or GitHub Actions with snapcore/action-build):
 #   sudo snap install snapcraft --classic
 #   snapcraft pack
-#   sudo snap install --dangerous ./snagpak_*.snap
-#   snagpak --version
+#   sudo snap install --dangerous ./squibild_*.snap
+#   squibild --version
 #
 # Design notes:
 # - base core24 (Ubuntu 24.04), strict confinement.
@@ -12,21 +12,27 @@
 #   icons, Mesa/GPU drivers, Wayland socket setup) and auto-connects the
 #   desktop, desktop-legacy, wayland, x11, opengl and gsettings plugs. On a
 #   Wayland session it sets QT_QPA_PLATFORM=wayland-egl; on X11 Qt uses xcb.
+#   The opengl plug (via gnome) also enables Vulkan for the bundled offline
+#   Real-ESRGAN AI Enhance binary.
 # - PyQt6 (incl. QtDBus, used for the XDG Desktop Portal screenshot call),
 #   QtSvg and Pillow come from Ubuntu 24.04 distro packages, so system Qt 6 is
 #   used instead of the large self-contained PyPI Qt wheels.
-# - Only "home" is added on top, so captures/settings in ~/Pictures/SnagPak
+# - Real-ESRGAN-ncnn-vulkan (+ models) is fetched at build time by
+#   scripts/fetch_realesrgan.py and staged under lib/squibild/realesrgan
+#   (~45 MiB). No network plug; AI Enhance works offline.
+# - Only "home" is added on top, so captures/settings in ~/Pictures/Squibild
 #   and files picked in Open/Export dialogs are reachable. No network plug.
-name: snagpak
+# - Command alias "snagpak" is kept for one release for muscle memory.
+name: squibild
 base: core24
-adopt-info: snagpak
+adopt-info: squibild
 summary: Capture, annotate and organize screenshots on Linux
 description: |
-  SnagPak is an open-source screen capture, annotation editor and capture
-  library for Linux, designed to work on both Wayland and X11 desktops.
-  Press Print Screen, drag a box and release to capture a region instantly,
-  then mark it up with arrows, shapes, callouts, numbered steps, text,
-  freehand drawing, highlights, blur and stamps.
+  Squibild (formerly SnagPak) is an open-source screen capture, annotation
+  editor and capture library for Linux, designed to work on both Wayland and
+  X11 desktops. Press Print Screen, drag a box and release to capture a region
+  instantly, then mark it up with arrows, shapes, callouts, numbered steps,
+  text, freehand drawing, highlights, blur and stamps.
 
   Features include:
     - Instant click-drag-release region capture through the XDG Desktop
@@ -37,11 +43,12 @@ description: |
     - Curved arrows, callouts with movable tails, numbered steps, freehand
       Draw with spray-paint textures, and a transparent eraser.
     - Fill, and horizontal or vertical Cut Out with five edge styles.
-    - Effects such as color filters, greyscale, invert, sharpen, rotate and
-      opacity, for the whole image or a single item.
+    - Effects such as color filters, greyscale, invert, clarity, brightness,
+      contrast, rotate, opacity, and offline AI Enhance (Real-ESRGAN, with
+      Lanczos fallback when no Vulkan GPU is present).
     - Built-in transparent stamps plus import of your own PNG or SVG images.
     - A library sidebar organized by date, folder and tag, mirrored to real
-      folders in ~/Pictures/SnagPak.
+      folders in ~/Pictures/Squibild.
 license: MIT
 website: https://github.com/jpalmercht-create/snagpak
 source-code: https://github.com/jpalmercht-create/snagpak
@@ -53,19 +60,26 @@ platforms:
   amd64:
 
 apps:
-  snagpak:
-    command: bin/snagpak-launch
+  squibild:
+    command: bin/squibild-launch
     extensions: [gnome]
-    desktop: snap/gui/snagpak.desktop
+    desktop: snap/gui/squibild.desktop
+    plugs:
+      - home
+  snagpak:
+    command: bin/squibild-launch
+    extensions: [gnome]
     plugs:
       - home
 
 parts:
-  snagpak:
+  squibild:
     plugin: nil
     source: .
     build-packages:
       - python3
+      - curl
+      - unzip
     stage-packages:
       - python3
       - python3-pyqt6
@@ -78,10 +92,13 @@ parts:
       craftctl set version="$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')"
     override-build: |
       craftctl default
-      install -d "${CRAFT_PART_INSTALL}/lib/snagpak"
-      cp -r snagpak "${CRAFT_PART_INSTALL}/lib/snagpak/"
-      find "${CRAFT_PART_INSTALL}/lib/snagpak" -name __pycache__ -type d -prune -exec rm -rf {} +
-      install -Dm755 snap/local/snagpak-launch "${CRAFT_PART_INSTALL}/bin/snagpak-launch"
+      install -d "${CRAFT_PART_INSTALL}/lib/squibild"
+      cp -r snagpak "${CRAFT_PART_INSTALL}/lib/squibild/"
+      find "${CRAFT_PART_INSTALL}/lib/squibild" -name __pycache__ -type d -prune -exec rm -rf {} +
+      # Offline Real-ESRGAN AI Enhance (~45 MiB); fetched at build time, not in git.
+      python3 scripts/fetch_realesrgan.py --platform linux \
+        --dest "${CRAFT_PART_INSTALL}/lib/squibild/realesrgan"
+      install -Dm755 snap/local/squibild-launch "${CRAFT_PART_INSTALL}/bin/squibild-launch"
     prime:
       - -usr/lib/python3*/**/__pycache__
       - -usr/share/doc

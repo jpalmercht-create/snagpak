@@ -615,19 +615,56 @@ def contrast(img: QImage, amount: int = 0) -> tuple[QImage, QPoint]:
 
 
 def find_realesrgan(configured: str = "") -> str | None:
-    """Return path to realesrgan-ncnn-vulkan binary if configured or on PATH."""
+    """Return path to bundled, configured, or PATH realesrgan-ncnn-vulkan binary."""
     import os
     import shutil
+    import sys
+    from pathlib import Path
+
+    exe_name = "realesrgan-ncnn-vulkan.exe" if sys.platform == "win32" else "realesrgan-ncnn-vulkan"
     if configured:
-        p = os.path.expanduser(configured)
-        if os.path.isfile(p) and os.access(p, os.X_OK):
-            return p
-    return shutil.which("realesrgan-ncnn-vulkan")
+        p = Path(os.path.expanduser(configured))
+        if p.is_file() and (sys.platform == "win32" or os.access(str(p), os.X_OK)):
+            return str(p)
+
+    # Check bundled package locations (offline out of the box)
+    dirs: list[Path] = []
+    env_dir = os.environ.get("SQUIBILD_REALESRGAN_DIR")
+    if env_dir:
+        dirs.append(Path(env_dir))
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        dirs.append(Path(meipass) / "realesrgan")
+    snap = os.environ.get("SNAP")
+    if snap:
+        dirs.append(Path(snap) / "lib" / "squibild" / "realesrgan")
+    appdir = os.environ.get("APPDIR")
+    if appdir:
+        dirs.append(Path(appdir) / "usr" / "lib" / "squibild" / "realesrgan")
+    dirs.extend([
+        Path("/app/lib/squibild/realesrgan"),
+        Path("/usr/lib/squibild/realesrgan"),
+        Path(__file__).resolve().parent / "realesrgan",
+        Path(__file__).resolve().parents[1] / "realesrgan",
+    ])
+    for d in dirs:
+        cand = d / exe_name
+        if cand.is_file() and (sys.platform == "win32" or os.access(str(cand), os.X_OK)):
+            return str(cand)
+    return shutil.which(exe_name) or shutil.which("realesrgan-ncnn-vulkan")
+
+
+def realesrgan_models_dir(exe_path: str) -> str | None:
+    """Return the models/ directory adjacent to *exe_path* if present."""
+    from pathlib import Path
+    d = Path(exe_path).resolve().parent / "models"
+    return str(d) if d.is_dir() else None
 
 
 def enhance_upscale(img: QImage, scale: int = 2, strength: int = 60,
                     mode: str = "auto", realesrgan_bin: str = "") -> tuple[QImage, QPoint]:
-    """#19: Upscale (2x or 4x) with Real-ESRGAN AI when available or Lanczos + detail sharpening."""
+    """#19: Upscale (2x or 4x) with bundled offline Real-ESRGAN AI when available and Vulkan
+    is present, automatically falling back to Lanczos + detail sharpening."""
     sc = 4 if int(scale) >= 4 else 2
     st = max(0, min(100, int(strength)))
     pil = qimage_to_pil(img)
@@ -641,14 +678,17 @@ def enhance_upscale(img: QImage, scale: int = 2, strength: int = 60,
         import tempfile
         from pathlib import Path
         try:
+            models = realesrgan_models_dir(exe)
+            # Pick native x2 model (realesr-animevideov3) for 2x, realesrgan-x4plus for 4x
+            model_name = "realesr-animevideov3" if sc == 2 else "realesrgan-x4plus"
             with tempfile.TemporaryDirectory(prefix="squibild-esrgan-") as td:
                 in_p = Path(td) / "in.png"
                 out_p = Path(td) / "out.png"
                 pil.save(in_p, "PNG")
-                res = subprocess.run(
-                    [exe, "-i", str(in_p), "-o", str(out_p), "-s", str(sc)],
-                    capture_output=True, timeout=120, check=False,
-                )
+                cmd = [exe, "-i", str(in_p), "-o", str(out_p), "-s", str(sc), "-n", model_name]
+                if models:
+                    cmd.extend(["-m", models])
+                res = subprocess.run(cmd, capture_output=True, timeout=120, check=False)
                 if res.returncode == 0 and out_p.exists():
                     ai_img = Image.open(out_p).convert("RGBA")
                     if ai_img.size != target_size:

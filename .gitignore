@@ -35,3 +35,8 @@ fp-build-dir/
 
 # Snap
 *.snap
+
+# Bundled Real-ESRGAN (fetched at build time, never commit binaries)
+realesrgan/
+**/realesrgan/
+!scripts/fetch_realesrgan.py

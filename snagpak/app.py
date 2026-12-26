@@ -11,7 +11,7 @@ from . import APP_NAME, __version__
 
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(prog="snagpak", description="Screen capture + annotation + library")
+    ap = argparse.ArgumentParser(prog="squibild", description="Screen capture + annotation + library")
     ap.add_argument("--capture", choices=["region", "window", "fullscreen"], help="capture immediately")
     ap.add_argument("--delay", type=int, default=0)
     ap.add_argument("--library", action="store_true", help="open in the Library view")
@@ -27,22 +27,22 @@ def main(argv=None) -> int:
         try:
             # Make Windows use SnagPak's own icon on the taskbar (not python.exe's).
             import ctypes
-            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("JosephPalmer.SnagPak")
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("JosephPalmer.Squibild")
         except Exception:
             pass
     enable_high_dpi_scaling()
     app = QApplication.instance() or QApplication([sys.argv[0], *qt_args])
-    app.setApplicationName("snagpak")
+    app.setApplicationName("squibild")
     app.setApplicationDisplayName(APP_NAME)
     from .icons import app_icon
     app.setWindowIcon(app_icon())
     # Inside Flatpak the desktop entry is installed as <app-id>.desktop.
-    set_desktop_file_name(app, os.environ.get("FLATPAK_ID") or "snagpak"
-                          if os.path.exists("/.flatpak-info") else "snagpak")
+    set_desktop_file_name(app, os.environ.get("FLATPAK_ID") or "squibild"
+                          if os.path.exists("/.flatpak-info") else "squibild")
 
     from .ipc import SingleInstanceServer, default_server_name, encode_message, send_to_running_instance
 
-    ipc_disabled = os.environ.get("SNAGPAK_NO_IPC") == "1"
+    ipc_disabled = os.environ.get("SQUIBILD_NO_IPC") == "1" or os.environ.get("SNAGPAK_NO_IPC") == "1"
     server = None
     if not ipc_disabled:
         name = default_server_name()

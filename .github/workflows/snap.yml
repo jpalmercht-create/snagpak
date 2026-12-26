@@ -1,10 +1,10 @@
 name: Snap
 
-# Builds the SnagPak snap (snap/snapcraft.yaml, core24, strict confinement) on
+# Builds the Squibild snap (snap/snapcraft.yaml, core24, strict confinement) on
 # Ubuntu 24.04 with snapcore/action-build and uploads it as a workflow artifact.
 # Nothing is published to the Snap Store from this workflow.
 #
-# To publish later, register "snagpak" on snapcraft.io, add a repository secret
+# To publish later, register "squibild" on snapcraft.io, add a repository secret
 # named SNAPCRAFT_STORE_CREDENTIALS (from "snapcraft export-login"), and add a
 # snapcore/action-publish@v1 step (see snap/README.md).
 on:
@@ -13,12 +13,14 @@ on:
     paths:
       - "snap/**"
       - "snagpak/**"
+      - "scripts/fetch_realesrgan.py"
       - "pyproject.toml"
       - ".github/workflows/snap.yml"
   pull_request:
     paths:
       - "snap/**"
       - "snagpak/**"
+      - "scripts/fetch_realesrgan.py"
       - "pyproject.toml"
       - ".github/workflows/snap.yml"
   workflow_dispatch:
@@ -36,7 +38,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y desktop-file-utils
-          desktop-file-validate packaging/snagpak.desktop
+          desktop-file-validate packaging/squibild.desktop
 
       - name: Build snap
         uses: snapcore/action-build@v1
@@ -45,25 +47,28 @@ jobs:
       - name: Inspect snap
         run: |
           ls -la *.snap
-          unsquashfs -l "${{ steps.build.outputs.snap }}" | grep -E "meta/snap.yaml|meta/gui|bin/snagpak-launch|lib/snagpak/app.py|PyQt6/QtDBus|qt6/plugins/platforms" || true
+          unsquashfs -l "${{ steps.build.outputs.snap }}" | grep -E "meta/snap.yaml|meta/gui|bin/squibild-launch|lib/squibild/snagpak/app.py|lib/squibild/realesrgan/realesrgan-ncnn-vulkan|PyQt6/QtDBus|qt6/plugins/platforms" || true
           unsquashfs -cat "${{ steps.build.outputs.snap }}" meta/snap.yaml
+          echo "Real-ESRGAN staged size:"
+          unsquashfs -ll "${{ steps.build.outputs.snap }}" | grep realesrgan | head -20 || true
 
       - name: Smoke-test snap (install, --version, imports)
         run: |
           sudo snap install --dangerous "${{ steps.build.outputs.snap }}"
-          snap list snagpak
-          snap connections snagpak
-          snagpak --version
+          snap list squibild
+          snap connections squibild
+          squibild --version
           VERSION=$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
+          squibild --version | grep -q "$VERSION"
           snagpak --version | grep -q "$VERSION"
-          # "snap run --shell" skips the app launcher bin/snagpak-launch (which execs
+          # "snap run --shell" skips the app launcher bin/squibild-launch (which execs
           # "python3 -m snagpak"), so set up the same PYTHONPATH the launcher uses
           # and run the import check with the snap's own python3.
-          snap run --shell snagpak -c 'export PYTHONPATH="$SNAP/lib/snagpak:$SNAP/usr/lib/python3/dist-packages"; python3 -c "import PyQt6.QtDBus, PyQt6.QtWidgets, PyQt6.QtSvg, PIL, snagpak; from snagpak.qt import QtDBus; assert QtDBus is not None; print(\"PyQt6 (incl. QtDBus, QtSvg) + Pillow + snagpak import OK\")"'
+          snap run --shell squibild -c 'export PYTHONPATH="$SNAP/lib/squibild:$SNAP/usr/lib/python3/dist-packages"; python3 -c "import PyQt6.QtDBus, PyQt6.QtWidgets, PyQt6.QtSvg, PIL, snagpak; from snagpak.qt import QtDBus; assert QtDBus is not None; from snagpak.effects import find_realesrgan; assert find_realesrgan(); print(\"PyQt6 + Pillow + snagpak + bundled Real-ESRGAN OK\")"'
 
       - name: Upload snap artifact
         uses: actions/upload-artifact@v4
         with:
-          name: snagpak-snap
+          name: squibild-snap
           path: ${{ steps.build.outputs.snap }}
           if-no-files-found: error

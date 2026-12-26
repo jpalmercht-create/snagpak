@@ -3,6 +3,8 @@ name: Release
 # Builds Linux (.deb, source tarball, AppImage, Flatpak) and Windows 8.1/10/11
 # (portable .zip, Inno Setup .exe) packages when a v* tag is pushed and attaches
 # them (plus SHA256SUMS.txt) to the GitHub Release for that tag.
+# Real-ESRGAN-ncnn-vulkan (~45 MiB Linux / ~40 MiB Windows) is fetched at build
+# time by scripts/fetch_realesrgan.py and bundled for offline AI Enhance.
 # A manual workflow_dispatch run builds and verifies everything but does not publish.
 on:
   push:
@@ -38,7 +40,7 @@ jobs:
         run: python -m pytest -q --no-header -p no:cacheprovider tests
 
       - name: Check desktop entry
-        run: desktop-file-validate packaging/snagpak.desktop
+        run: desktop-file-validate packaging/squibild.desktop
 
       - name: Build .deb and source tarball
         run: python3 scripts/build_release.py --out "$GITHUB_WORKSPACE/release-files"
@@ -49,18 +51,20 @@ jobs:
       - name: Smoke-test AppImage
         run: |
           cd release-files
-          APP=$(ls SnagPak-*-x86_64.AppImage)
+          APP=$(ls Squibild-*-x86_64.AppImage)
           chmod +x "$APP"
           "./$APP" --appimage-extract-and-run --help
           "./$APP" --appimage-extract-and-run --version
           sha256sum -c SHA256SUMS.txt
           rm -f SHA256SUMS.txt
           ls -la
+          echo "Approximate package sizes (Real-ESRGAN adds ~45 MiB):"
+          du -h Squibild-*-x86_64.AppImage squibild_*.deb || true
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: snagpak-release-files
+          name: squibild-release-files
           path: release-files/*
           if-no-files-found: error
 
@@ -73,7 +77,7 @@ jobs:
         id: version
         run: |
           VERSION=$(python3 -c 'import re,pathlib; print(re.search(r"^__version__\s*=\s*[\x22\x27]([^\x22\x27]+)", pathlib.Path("snagpak/__init__.py").read_text(), re.M).group(1))')
-          echo "SnagPak version: $VERSION"
+          echo "Squibild version: $VERSION"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Install Flatpak and the Freedesktop 25.08 runtime/SDK
@@ -88,28 +92,30 @@ jobs:
       - name: Build Flatpak
         run: |
           flatpak-builder --user --disable-rofiles-fuse --default-branch=stable --force-clean --repo=fp-repo fp-build-dir \
-            packaging/flatpak/io.github.jpalmercht_create.SnagPak.yml
+            packaging/flatpak/io.github.jpalmercht_create.Squibild.yml
 
       - name: Export Flatpak bundle
         run: |
           VERSION="${{ steps.version.outputs.version }}"
           mkdir -p flatpak-files
           flatpak build-bundle --runtime-repo=https://flathub.org/repo/flathub.flatpakrepo fp-repo \
-            "flatpak-files/SnagPak-${VERSION}-x86_64.flatpak" io.github.jpalmercht_create.SnagPak stable
+            "flatpak-files/Squibild-${VERSION}-x86_64.flatpak" io.github.jpalmercht_create.Squibild stable
           ls -la flatpak-files
+          du -h flatpak-files/*
 
       - name: Smoke-test Flatpak bundle
         run: |
           VERSION="${{ steps.version.outputs.version }}"
-          sudo flatpak install -y --noninteractive "flatpak-files/SnagPak-${VERSION}-x86_64.flatpak"
-          OUT=$(flatpak run --command=snagpak io.github.jpalmercht_create.SnagPak --version)
+          sudo flatpak install -y --noninteractive "flatpak-files/Squibild-${VERSION}-x86_64.flatpak"
+          OUT=$(flatpak run --command=squibild io.github.jpalmercht_create.Squibild --version)
           echo "$OUT"
           echo "$OUT" | grep -q "$VERSION"
+          flatpak run --command=python3 io.github.jpalmercht_create.Squibild -c 'from snagpak.effects import find_realesrgan; p=find_realesrgan(); assert p, "bundled Real-ESRGAN missing"; print("Real-ESRGAN:", p)'
 
       - name: Upload Flatpak bundle
         uses: actions/upload-artifact@v4
         with:
-          name: snagpak-flatpak
+          name: squibild-flatpak
           path: flatpak-files/*.flatpak
           if-no-files-found: error
 
@@ -146,18 +152,21 @@ jobs:
       - name: Build Windows portable .zip and Inno Setup .exe
         shell: pwsh
         run: |
-          python scripts/build_windows.py --out "$env:GITHUB_WORKSPACE\release-files-windows" --work "$env:RUNNER_TEMP\snagpak-win-build"
+          python scripts/build_windows.py --out "$env:GITHUB_WORKSPACE\release-files-windows" --work "$env:RUNNER_TEMP\squibild-win-build"
 
-      - name: Smoke-test SnagPak.exe --version
+      - name: Smoke-test Squibild.exe --version
         shell: pwsh
         run: |
           $ver = python -c "from snagpak import __version__; print(__version__)"
-          $exe = "$env:RUNNER_TEMP\snagpak-win-build\dist\SnagPak\SnagPak.exe"
+          $exe = "$env:RUNNER_TEMP\squibild-win-build\dist\Squibild\Squibild.exe"
           $out = & $exe --version 2>&1 | Out-String
-          Write-Host "SnagPak.exe --version -> $out"
-          if ($LASTEXITCODE -ne 0) { throw "SnagPak.exe --version failed with exit code $LASTEXITCODE" }
+          Write-Host "Squibild.exe --version -> $out"
+          if ($LASTEXITCODE -ne 0) { throw "Squibild.exe --version failed with exit code $LASTEXITCODE" }
           Write-Host "Expected version: $ver"
-          foreach ($f in "SnagPak-$ver-windows-x64-portable.zip", "SnagPak-$ver-windows-x64-setup.exe") {
+          $esr = "$env:RUNNER_TEMP\squibild-win-build\dist\Squibild\realesrgan\realesrgan-ncnn-vulkan.exe"
+          if (-not (Test-Path $esr)) { throw "Bundled Real-ESRGAN missing at $esr" }
+          Write-Host "Bundled Real-ESRGAN OK: $esr"
+          foreach ($f in "Squibild-$ver-windows-x64-portable.zip", "Squibild-$ver-windows-x64-setup.exe") {
             if (-not (Test-Path "$env:GITHUB_WORKSPACE\release-files-windows\$f")) { throw "Missing $f" }
           }
           Remove-Item -Force "$env:GITHUB_WORKSPACE\release-files-windows\SHA256SUMS.txt" -ErrorAction SilentlyContinue
@@ -166,10 +175,10 @@ jobs:
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: snagpak-windows
+          name: squibild-windows
           path: |
-            release-files-windows/SnagPak-*-windows-x64-portable.zip
-            release-files-windows/SnagPak-*-windows-x64-setup.exe
+            release-files-windows/Squibild-*-windows-x64-portable.zip
+            release-files-windows/Squibild-*-windows-x64-setup.exe
           if-no-files-found: error
 
   publish:
@@ -188,8 +197,8 @@ jobs:
           ls -la
           rm -f SHA256SUMS.txt
           test "$(ls -1 | wc -l)" -eq 6
-          ls snagpak_*_all.deb snagpak-*-linux.tar.gz SnagPak-*-x86_64.AppImage SnagPak-*-x86_64.flatpak SnagPak-*-windows-x64-portable.zip SnagPak-*-windows-x64-setup.exe
-          sha256sum snagpak_*_all.deb snagpak-*-linux.tar.gz SnagPak-*-x86_64.AppImage SnagPak-*-x86_64.flatpak SnagPak-*-windows-x64-portable.zip SnagPak-*-windows-x64-setup.exe > SHA256SUMS.txt
+          ls squibild_*_amd64.deb squibild-*-linux.tar.gz Squibild-*-x86_64.AppImage Squibild-*-x86_64.flatpak Squibild-*-windows-x64-portable.zip Squibild-*-windows-x64-setup.exe
+          sha256sum squibild_*_amd64.deb squibild-*-linux.tar.gz Squibild-*-x86_64.AppImage Squibild-*-x86_64.flatpak Squibild-*-windows-x64-portable.zip Squibild-*-windows-x64-setup.exe > SHA256SUMS.txt
           cat SHA256SUMS.txt
           sha256sum -c SHA256SUMS.txt
 
@@ -203,5 +212,5 @@ jobs:
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" ./* --clobber
           else
-            gh release create "$GITHUB_REF_NAME" ./* --title "SnagPak ${GITHUB_REF_NAME#v}" --generate-notes
+            gh release create "$GITHUB_REF_NAME" ./* --title "Squibild ${GITHUB_REF_NAME#v}" --generate-notes
           fi

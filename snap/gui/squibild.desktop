@@ -1,0 +1,30 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=Squibild
+GenericName=Screenshot Tool
+Comment=Capture, annotate and organize screenshots
+Exec=squibild
+Icon=squibild
+Terminal=false
+Categories=Graphics;Utility;
+Keywords=screenshot;capture;annotate;editor;wayland;squibild;snagpak;
+StartupNotify=true
+StartupWMClass=squibild
+Actions=Region;Window;Full;Library;
+
+[Desktop Action Region]
+Name=Capture Region
+Exec=squibild --capture region
+
+[Desktop Action Window]
+Name=Capture Window
+Exec=squibild --capture window
+
+[Desktop Action Full]
+Name=Capture Full Screen
+Exec=squibild --capture fullscreen
+
+[Desktop Action Library]
+Name=Open Library
+Exec=squibild --library

@@ -199,10 +199,11 @@ class EnhanceDialog(QDialog):
         lay.addLayout(prev_row)
 
         if self._ai_bin:
-            ai_note = f"AI mode ready: using {self._ai_bin}"
+            ai_note = (f"Offline AI super-resolution ready ({self._ai_bin}). "
+                       "Automatically falls back to built-in Lanczos if no Vulkan GPU is available.")
         else:
-            ai_note = ("Built-in Lanczos + detail sharpening is active. To enable offline AI super-resolution, "
-                       "install 'realesrgan-ncnn-vulkan' on your PATH or set its path in Settings.")
+            ai_note = ("Using built-in Lanczos + detail sharpening (no bundled/system Vulkan AI upscaler found). "
+                       "Works completely offline.")
         self.info_label = QLabel(ai_note)
         self.info_label.setWordWrap(True)
         self.info_label.setStyleSheet("color: #5f6368; font-size: 11px;")

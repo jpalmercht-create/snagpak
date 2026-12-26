@@ -648,7 +648,7 @@ def _permission_via_gdbus(app_id: str, timeout_s: float) -> bool:
         return False
 
 
-def ensure_portal_screenshot_permission(app_id: str = "snagpak", timeout_s: float = 2.0) -> bool:
+def ensure_portal_screenshot_permission(app_id: str = "squibild", timeout_s: float = 2.0) -> bool:
     """Grant SnagPak permission for non-interactive portal screenshots.
 
     When launched from the app menu or a GNOME shortcut, the portal knows SnagPak

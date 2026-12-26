@@ -172,8 +172,7 @@ def color_icon(color: QColor, size: int = 18) -> QIcon:
     return QIcon(pm)
 
 
-# SnagPak app logo: vibrant electric-blue angled double-screen stack inside a pure
-# black rounded squircle with glowing cyan rims and neon mint capture brackets.
+# Squibild app logo: teal squirrel mark on a transparent background.
 # Loaded directly from the bundled 512x512 PNG (zero QtSvg dependency) with a clean
 # QPainter fallback so the icon renders identically on Ubuntu, Linux, and Windows.
 APP_ICON_SIZES = (16, 20, 24, 32, 40, 48, 64, 128, 256)
@@ -184,8 +183,8 @@ def _find_logo_png() -> "Path | None":
     from pathlib import Path
     candidates = [
         Path(__file__).resolve().parent / "logo.png",
-        Path(__file__).resolve().parents[1] / "assets" / "snagpak-512.png",
-        Path(__file__).resolve().parents[1] / "assets" / "snagpak-256.png",
+        Path(__file__).resolve().parents[1] / "assets" / "squibild-512.png",
+        Path(__file__).resolve().parents[1] / "assets" / "squibild-256.png",
     ]
     meipass = getattr(sys, "_MEIPASS", None)
     if meipass:
@@ -207,7 +206,7 @@ def _base_logo_pixmap() -> "QPixmap | None":
 
 
 def _paint_app_logo_fallback(pm: QPixmap, size: int) -> None:
-    """Crisp QPainter fallback of the SnagPak double-screen logo if logo.png is missing."""
+    """Crisp QPainter fallback of the Squibild logo if logo.png is missing."""
     k = size / 512.0
     p = QPainter(pm)
     p.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -228,7 +227,7 @@ def _paint_app_logo_fallback(pm: QPixmap, size: int) -> None:
 
 
 def app_logo_pixmap(size: int = 256) -> QPixmap:
-    """Render the SnagPak logo into a transparent pixmap of *size* x *size* pixels."""
+    """Render the Squibild logo into a transparent pixmap of *size* x *size* pixels."""
     base = _base_logo_pixmap()
     if base is not None:
         if base.width() == size and base.height() == size:
@@ -247,7 +246,7 @@ def app_logo_pixmap(size: int = 256) -> QPixmap:
 
 @lru_cache(maxsize=1)
 def app_icon() -> QIcon:
-    """The SnagPak application icon (window titlebar, taskbar, system tray)."""
+    """The Squibild application icon (window titlebar, taskbar, system tray)."""
     ic = QIcon()
     for s in APP_ICON_SIZES:
         ic.addPixmap(app_logo_pixmap(s))

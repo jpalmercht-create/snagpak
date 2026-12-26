@@ -1,12 +1,14 @@
 <p align="center">
-  <img src="assets/snagpak-256.png" alt="SnagPak logo" width="128">
+  <img src="assets/squibild-256.png" alt="Squibild logo" width="128">
 </p>
 
-# SnagPak
+# Squibild
 
-**Capture, annotate and organize screenshots on Linux and Windows.** SnagPak is a free, open-source (MIT) screen capture tool with a full annotation editor and a built-in capture library. It is written in Python with Qt (PyQt6 on Linux, PyQt5 on Windows) and Pillow, works on **Linux (Wayland and X11)** and on **Windows 8.1, 10 and 11**.
+**Capture, annotate and organize screenshots on Linux and Windows.** Squibild (formerly Squibild) is a free, open-source (MIT) screen capture tool with a full annotation editor and a built-in capture library. It is written in Python with Qt (PyQt6 on Linux, PyQt5 on Windows) and Pillow, works on **Linux (Wayland and X11)** and on **Windows 8.1, 10 and 11**.
 
-![SnagPak editor with the Insert tool](screenshots/editor_v4_insert.png)
+> Existing Squibild users: on first launch Squibild copies your library and settings from `~/Pictures/Squibild` into `~/Pictures/Squibild` without deleting the originals. The `squibild` command remains as an alias for one release. The GitHub repository name stays `squibild`.
+
+![Squibild editor with the Insert tool](screenshots/editor_v4_insert.png)
 
 | Built-in stamp library | Vertical Cut Out |
 | --- | --- |
@@ -17,7 +19,7 @@
 ## Features
 
 - **Instant region capture.** Press <kbd>Print Screen</kbd>, click and drag a box, and release: the region is captured as soon as you let go of the mouse. No extra Capture button. Press <kbd>Esc</kbd> or right-click to cancel.
-- **Print Screen by default.** <kbd>Print Screen</kbd> is the capture key inside SnagPak, and on GNOME you can bind it globally with one command or from Settings.
+- **Print Screen by default.** <kbd>Print Screen</kbd> is the capture key inside Squibild, and on GNOME you can bind it globally with one command or from Settings.
 - **Wayland-native capture** through the XDG Desktop Portal, with fallbacks to `gnome-screenshot`, `grim`, `spectacle` and Qt.
 - **Transparent canvas.** Expanding the canvas adds transparent space (shown over a checkerboard), and copying to the clipboard keeps the alpha channel, so transparency survives when you paste into documents.
 - **Floating objects with hover edit boxes.** Hover over or click any object you drew to select it and open its edit box. The toolbar and the editor bar switch to that object's tool. The first click on empty canvas deselects.
@@ -33,7 +35,7 @@
 - **Effects** for the whole image or a single selected item: color filters, greyscale, invert, sharpen, rotate, opacity, drop shadow, border and torn edge.
 - **Insert**: 55 original built-in transparent stamps in six categories, or import your own PNG, SVG, WebP or JPG. Inserted images can be resized, recolored and made more or less opaque.
 - **Select box.** Drag a persistent selection box, resize it by its handles, then right-click to copy the flattened area and right-click to paste it elsewhere as a movable layer.
-- **Library sidebar on the right**, open by default, organized by Dates, Folders and Tags. Captures are saved as real PNG files in `~/Pictures/SnagPak`, with subfolders that mirror the folders in the app.
+- **Library sidebar on the right**, open by default, organized by Dates, Folders and Tags. Captures are saved as real PNG files in `~/Pictures/Squibild`, with subfolders that mirror the folders in the app.
 - **Sticky settings.** Each tool remembers the settings you last used.
 
 ## Install
@@ -42,50 +44,50 @@
 
 Download one of these from the [Releases](https://github.com/jpalmercht-create/snagpak/releases) page:
 
-- `SnagPak-4.0.0-windows-x64-setup.exe`: a per-user installer. Run it and follow the prompts; it does not need administrator rights. Start SnagPak from the Start menu or the desktop shortcut.
-- `SnagPak-4.0.0-windows-x64-portable.zip`: a portable build. Extract the zip anywhere and run `SnagPak\SnagPak.exe`.
+- `Squibild-4.0.0-windows-x64-setup.exe`: a per-user installer. Run it and follow the prompts; it does not need administrator rights. Start Squibild from the Start menu or the desktop shortcut.
+- `Squibild-4.0.0-windows-x64-portable.zip`: a portable build. Extract the zip anywhere and run `Squibild\Squibild.exe`.
 
-On Windows, <kbd>Print Screen</kbd> (or <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Print Screen</kbd>) starts a region capture globally, and captures are saved in `%USERPROFILE%\Pictures\SnagPak`.
+On Windows, <kbd>Print Screen</kbd> (or <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Print Screen</kbd>) starts a region capture globally, and captures are saved in `%USERPROFILE%\Pictures\Squibild`.
 
 ### Debian / Ubuntu / Linux Mint / Pop!_OS (.deb)
 
-Download `snagpak_4.0.0_all.deb` from the [Releases](https://github.com/jpalmercht-create/snagpak/releases) page, then:
+Download `squibild_4.0.0_all.deb` from the [Releases](https://github.com/jpalmercht-create/snagpak/releases) page, then:
 
 ```bash
-sudo apt install ./snagpak_4.0.0_all.deb
-snagpak
+sudo apt install ./squibild_4.0.0_all.deb
+squibild
 ```
 
-To remove it: `sudo apt remove snagpak`
+To remove it: `sudo apt remove squibild`
 
 ### AppImage (portable, any distribution, no installation)
 
-Download `SnagPak-4.0.0-x86_64.AppImage` from the [Releases](https://github.com/jpalmercht-create/snagpak/releases) page. It bundles Python, PyQt6 and Pillow, so nothing else needs to be installed. Then:
+Download `Squibild-4.0.0-x86_64.AppImage` from the [Releases](https://github.com/jpalmercht-create/snagpak/releases) page. It bundles Python, PyQt6 and Pillow, so nothing else needs to be installed. Then:
 
 ```bash
-chmod +x SnagPak-4.0.0-x86_64.AppImage
-./SnagPak-4.0.0-x86_64.AppImage
+chmod +x Squibild-4.0.0-x86_64.AppImage
+./Squibild-4.0.0-x86_64.AppImage
 ```
 
 If it does not start and complains about `libfuse.so.2` (newer Ubuntu releases no longer install FUSE 2 by default), either install it with `sudo apt install libfuse2t64` (or `libfuse2` on older releases) or run the AppImage without FUSE:
 
 ```bash
-./SnagPak-4.0.0-x86_64.AppImage --appimage-extract-and-run
+./Squibild-4.0.0-x86_64.AppImage --appimage-extract-and-run
 ```
 
 Keep the `.AppImage` file in a permanent place (for example `~/Applications`), because the **Bind in GNOME (Wayland)** button in Settings points the Print Screen shortcut at the AppImage file itself. To remove it, just delete the file.
 
-To build the AppImage yourself: `python3 scripts/build_appimage.py` (writes `SnagPak-<version>-x86_64.AppImage` and updates `SHA256SUMS.txt` in `an output folder (default `/workspace/snagpak-release`), or pass `--out DIR`).
+To build the AppImage yourself: `python3 scripts/build_appimage.py` (writes `Squibild-<version>-x86_64.AppImage` and updates `SHA256SUMS.txt` in `an output folder (default `/workspace/squibild-release`), or pass `--out DIR`).
 
 ### Universal installer (Ubuntu, Fedora, Arch, openSUSE and others)
 
-Download and extract `snagpak-4.0.0-linux.tar.gz` from the [Releases](https://github.com/jpalmercht-create/snagpak/releases) page, then:
+Download and extract `squibild-4.0.0-linux.tar.gz` from the [Releases](https://github.com/jpalmercht-create/snagpak/releases) page, then:
 
 ```bash
-tar -xzf snagpak-4.0.0-linux.tar.gz
-cd snagpak
+tar -xzf squibild-4.0.0-linux.tar.gz
+cd squibild
 ./install.sh --venv
-~/.local/bin/snagpak
+~/.local/bin/squibild
 ```
 
 `--venv` installs PyQt6 and Pillow into a private virtualenv inside the extracted folder, so it works the same on every distribution. If you prefer your distribution's packages, install them and run `./install.sh` without `--venv`:
@@ -97,19 +99,19 @@ cd snagpak
 | Arch Linux / Manjaro | `sudo pacman -S python python-pyqt6 python-pillow` |
 | openSUSE | `sudo zypper install python3 python313-PyQt6 python313-Pillow` (names may carry your Python version) |
 
-The installer adds `~/.local/bin/snagpak`, an app-grid entry, the app icon and AppStream metadata, and creates `~/Pictures/SnagPak`. Keep the extracted folder where it is, because the launcher runs the code from it.
+The installer adds `~/.local/bin/squibild`, an app-grid entry, the app icon and AppStream metadata, and creates `~/Pictures/Squibild`. Keep the extracted folder where it is, because the launcher runs the code from it.
 
 ### Run from source
 
 ```bash
 git clone https://github.com/jpalmercht-create/snagpak.git
-cd snagpak
+cd squibild
 python3 -m venv .venv
 .venv/bin/pip install .
-.venv/bin/snagpak
+.venv/bin/squibild
 ```
 
-Or, with the system packages installed: `python3 -m snagpak`
+Or, with the system packages installed: `python3 -m squibild`
 
 ### Bind Print Screen globally (GNOME Wayland)
 
@@ -117,7 +119,7 @@ Or, with the system packages installed: `python3 -m snagpak`
 ./install.sh --bind-print
 ```
 
-This registers a GNOME custom shortcut so <kbd>Print Screen</kbd> starts a SnagPak region capture. You can also click **Bind in GNOME (Wayland)** in SnagPak's Settings. On other desktops, add a custom shortcut that runs `snagpak --capture region`.
+This registers a GNOME custom shortcut so <kbd>Print Screen</kbd> starts a Squibild region capture. You can also click **Bind in GNOME (Wayland)** in Squibild's Settings. On other desktops, add a custom shortcut that runs `squibild --capture region`.
 
 ### Uninstall the per-user install
 
@@ -125,12 +127,12 @@ This registers a GNOME custom shortcut so <kbd>Print Screen</kbd> starts a SnagP
 ./install.sh --uninstall
 ```
 
-This removes the launcher, desktop entry and icons. Your captures in `~/Pictures/SnagPak` are kept.
+This removes the launcher, desktop entry and icons. Your captures in `~/Pictures/Squibild` are kept.
 
 ## Wayland and X11
 
-- **Wayland:** Wayland does not let applications read the screen directly, so SnagPak asks the XDG Desktop Portal for a silent full-screen grab and then shows its own selection overlay. Install `xdg-desktop-portal` and the portal backend for your desktop (`xdg-desktop-portal-gnome`, `-kde`, `-wlr`, ...). If the portal is unavailable, SnagPak falls back to `gnome-screenshot`, `grim` (wlroots compositors such as Sway) or `spectacle` (KDE).
-- **X11:** SnagPak uses the portal when available and otherwise grabs the screen directly through Qt, or uses `gnome-screenshot` / `spectacle`.
+- **Wayland:** Wayland does not let applications read the screen directly, so Squibild asks the XDG Desktop Portal for a silent full-screen grab and then shows its own selection overlay. Install `xdg-desktop-portal` and the portal backend for your desktop (`xdg-desktop-portal-gnome`, `-kde`, `-wlr`, ...). If the portal is unavailable, Squibild falls back to `gnome-screenshot`, `grim` (wlroots compositors such as Sway) or `spectacle` (KDE).
+- **X11:** Squibild uses the portal when available and otherwise grabs the screen directly through Qt, or uses `gnome-screenshot` / `spectacle`.
 - Window capture uses the desktop's own window picker through the portal where supported.
 
 ## Keyboard shortcuts
@@ -165,12 +167,12 @@ This removes the launcher, desktop entry and icons. Your captures in `~/Pictures
 ## Command line
 
 ```bash
-snagpak                       # open the editor
-snagpak --capture region      # start a region capture
-snagpak --capture window
-snagpak --capture fullscreen
-snagpak --library             # open the Library view
-snagpak --version
+squibild                       # open the editor
+squibild --capture region      # start a region capture
+squibild --capture window
+squibild --capture fullscreen
+squibild --library             # open the Library view
+squibild --version
 ```
 
 ## Development
@@ -183,4 +185,4 @@ QT_QPA_PLATFORM=offscreen python -m pytest -q tests
 
 ## License
 
-SnagPak's code and artwork, including the app icon and the built-in stamps, are original work released under the [MIT License](LICENSE). Copyright (c) 2026 Joseph Palmer.
+Squibild's code and artwork, including the app icon and the built-in stamps, are original work released under the [MIT License](LICENSE). Copyright (c) 2026 Joseph Palmer.

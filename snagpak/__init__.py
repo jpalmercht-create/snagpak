@@ -1,7 +1,8 @@
-"""SnagPak - an open-source screen capture and annotation tool for Linux.
+"""Squibild - an open-source screen capture and annotation tool.
 
 Inspired by the classic "capture -> annotate -> library" workflow. MIT licensed.
 """
 
-__version__ = "4.0.0"
-APP_NAME = "SnagPak"
+__version__ = "5.0.0"
+APP_NAME = "Squibild"
+APP_ID = "io.github.jpalmercht_create.Squibild"
