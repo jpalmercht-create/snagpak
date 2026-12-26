@@ -145,6 +145,7 @@ class MoveItemsCommand(QUndoCommand):
         if [m[0] for m in self.moves] != [m[0] for m in other.moves]:
             return False
         self.moves = [(m1[0], m1[1], m2[2]) for m1, m2 in zip(self.moves, other.moves)]
+        self.scene._update_current_history_snapshot()
         return True
 
     def redo(self):
@@ -665,6 +666,13 @@ class CanvasScene(QGraphicsScene):
         for h in self.handles.values():
             self.addItem(h)
         self._refresh_base()
+        # F5: Incremental undo history snapshots (never replays undo_stack.setIndex)
+        self._history_max_steps = 15
+        self._history_snaps: list[dict] = [self.snapshot()]
+        self._history_cmds: list[object] = [None]
+        self._history_idx: int = 0
+        self._last_undo_index: int = 0
+        self.undo_stack.indexChanged.connect(self._on_undo_index_changed)
 
     # ---------------------------------------------------------- hover hooks
     def on_item_hover_enter(self, item: AnnotationItem):
@@ -787,34 +795,53 @@ class CanvasScene(QGraphicsScene):
     def snapshot(self) -> dict:
         return {"image": QImage(self.base_image), "items": self.elements(), "step": self.step_counter}
 
+    def _on_undo_index_changed(self, new_idx: int) -> None:
+        """F5: Record incremental snapshots as commands are pushed/undone/redone (no setIndex replay)."""
+        delta = int(new_idx) - self._last_undo_index
+        self._last_undo_index = int(new_idx)
+        if delta == 0:
+            return
+        if delta < 0:
+            self._history_idx = max(0, self._history_idx + delta)
+            return
+        # delta > 0: distinguish Redo of an existing recorded command vs Push of a new command
+        next_pos = self._history_idx + delta
+        cmd = self.undo_stack.command(new_idx - 1) if new_idx > 0 else None
+        if 0 <= next_pos < len(self._history_cmds) and self._history_cmds[next_pos] is cmd:
+            self._history_idx = next_pos
+            return
+        # New command pushed: discard any redo tail and append the new post-action snapshot
+        self._history_snaps = self._history_snaps[:self._history_idx + 1]
+        self._history_cmds = self._history_cmds[:self._history_idx + 1]
+        self._history_snaps.append(self.snapshot())
+        self._history_cmds.append(cmd)
+        cap = self._history_max_steps + 1
+        if len(self._history_snaps) > cap:
+            trim = len(self._history_snaps) - cap
+            self._history_snaps = self._history_snaps[trim:]
+            self._history_cmds = self._history_cmds[trim:]
+        self._history_idx = len(self._history_snaps) - 1
+
+    def _update_current_history_snapshot(self) -> None:
+        """F5: Update the latest recorded snapshot in place when a command merges (e.g. nudges)."""
+        if 0 <= self._history_idx < len(self._history_snaps):
+            self._history_snaps[self._history_idx] = self.snapshot()
+
     def export_undo_history(self, max_steps: int = 15) -> tuple[list[dict], int]:
-        """#10: Capture the undo stack as a sequence of snapshots (oldest -> newest) plus current index."""
-        n = self.undo_stack.count()
-        if n == 0:
+        """#10/F5: Return incrementally recorded undo snapshots without ever calling setIndex()."""
+        if not self._history_snaps:
             return [self.snapshot()], 0
-        sel_uids = [i.uid for i in self.selected_annotations()]
-        orig_idx = self.undo_stack.index()
-        start_idx = max(0, n - max_steps)
-        snaps: list[dict] = []
-        self.blockSignals(True)
-        self.undo_stack.blockSignals(True)
-        try:
-            for i in range(start_idx, n + 1):
-                self.undo_stack.setIndex(i)
-                snaps.append(self.snapshot())
-            self.undo_stack.setIndex(orig_idx)
-            for uid in sel_uids:
-                it = self.item_by_uid(uid)
-                if it is not None:
-                    it.setSelected(True)
-        finally:
-            self.undo_stack.blockSignals(False)
-            self.blockSignals(False)
-        rel_idx = max(0, min(len(snaps) - 1, orig_idx - start_idx))
-        return snaps, rel_idx
+        snaps = list(self._history_snaps)
+        idx = max(0, min(len(snaps) - 1, self._history_idx))
+        cap = max(1, int(max_steps)) + 1
+        if len(snaps) > cap:
+            trim = len(snaps) - cap
+            snaps = snaps[trim:]
+            idx = max(0, idx - trim)
+        return snaps, idx
 
     def load_undo_history(self, snapshots: list[dict], index: int) -> None:
-        """#10: Populate the undo stack from persisted snapshots so Ctrl+Z undoes across restarts."""
+        """#10/F5: Populate the undo stack from persisted snapshots so Ctrl+Z undoes across restarts."""
         if not snapshots or len(snapshots) < 2:
             return
         self.blockSignals(True)
@@ -827,6 +854,10 @@ class CanvasScene(QGraphicsScene):
             target = max(0, min(len(snapshots) - 1, int(index)))
             self.undo_stack.setIndex(target)
             self.undo_stack.setClean()
+            self._history_snaps = list(snapshots)
+            self._history_cmds = [None] + [self.undo_stack.command(i) for i in range(self.undo_stack.count())]
+            self._history_idx = target
+            self._last_undo_index = target
         finally:
             self.undo_stack.blockSignals(False)
             self.blockSignals(False)
@@ -852,6 +883,11 @@ class CanvasScene(QGraphicsScene):
             self.addItem(item_from_dict(d))
         steps = [d.get("number", 0) for d in elements or [] if d.get("kind") == "step"]
         self.step_counter = (max(steps) + 1) if steps else 1
+        if self.undo_stack.count() == 0:
+            self._history_snaps = [self.snapshot()]
+            self._history_cmds = [None]
+            self._history_idx = 0
+            self._last_undo_index = 0
 
     # ---------------------------------------------------------- remember settings
     def _remember_item_settings(self, d: dict) -> None:
@@ -1318,8 +1354,14 @@ class CanvasScene(QGraphicsScene):
             before = it.to_dict()
             after = dict(before)
             after.update(props)
-            if it.kind == "text" and "font_size" in props and "auto_fit" not in props:
-                after["auto_fit"] = False
+            if it.kind == "text":
+                if props.get("auto_fit") is True and not getattr(it, "curved", False):
+                    after["auto_fit"] = True
+                    r_vals = after.get("rect")
+                    r_box = QRectF(*r_vals) if r_vals and len(r_vals) == 4 else it.rect
+                    after["font_size"] = it.compute_auto_fit_size(r_box, after.get("text", it.text))
+                elif "font_size" in props and "auto_fit" not in props:
+                    after["auto_fit"] = False
             if after != before:
                 changes.append((before, after))
         if changes:
@@ -2074,7 +2116,18 @@ class CanvasScene(QGraphicsScene):
                     if after != before:
                         changes.append((before, after))
             if changes:
-                self.undo_stack.push(ItemsStateCommand(self, changes, "Move/Resize", already_applied=True))
+                pos_only = all(
+                    {k for k in set(b) | set(a) if b.get(k) != a.get(k)}.issubset({"x", "y"})
+                    for b, a in changes
+                )
+                if pos_only:
+                    moves = [
+                        (a["uid"], (float(b.get("x", 0.0)), float(b.get("y", 0.0))), (float(a.get("x", 0.0)), float(a.get("y", 0.0))))
+                        for b, a in changes
+                    ]
+                    self.undo_stack.push(MoveItemsCommand(self, moves, "Move", already_applied=True, mergeable=False))
+                else:
+                    self.undo_stack.push(ItemsStateCommand(self, changes, "Move/Resize", already_applied=True))
                 self.document_changed.emit()
         self._press_state = {}
         self._select_like_press = False
@@ -2197,6 +2250,7 @@ class WysiwygTextEditor(QGraphicsTextItem):
         self._item = item
         self._uid = item.uid
         self._box_rect = QRectF(item.rect if hasattr(item, "rect") else item.content_rect())
+        self._min_box_rect = QRectF(self._box_rect)
         self._updating = False
         self._stylesheet = ""
         self.setZValue(990_000)
@@ -2268,10 +2322,18 @@ class WysiwygTextEditor(QGraphicsTextItem):
             return
         txt = self.toPlainText()
         it.text = txt
-        if isinstance(it, TextItem) and getattr(it, "auto_fit", False) and not it.curved:
-            new_sz = it.compute_auto_fit_size(it.rect, txt)
-            if new_sz != it.font_size:
-                it.font_size = new_sz
+        if isinstance(it, TextItem) and not it.curved:
+            if getattr(it, "auto_fit", False):
+                new_sz = it.compute_auto_fit_size(it.rect, txt)
+                if new_sz != it.font_size:
+                    it.font_size = new_sz
+                    self.sync_from_item(it, set_text=False)
+            else:
+                new_rect = it.compute_manual_box_rect(txt, base_rect=self._min_box_rect)
+                if new_rect != it.rect:
+                    it.prepareGeometryChange()
+                    it.rect = new_rect
+                    it.update()
                 self.sync_from_item(it, set_text=False)
         else:
             self.sync_from_item(it, set_text=False)
@@ -2740,6 +2802,7 @@ class CanvasView(QGraphicsView):
         self._finish_inline_edit(commit=True)
         self._inline_orig_text = it.text
         self._inline_orig_font_size = it.font_size
+        self._inline_orig_rect = QRectF(it.rect) if hasattr(it, "rect") else None
         it._editing_inline = True
         it.update()
 
@@ -2814,6 +2877,7 @@ class CanvasView(QGraphicsView):
             return
         orig_text = getattr(self, "_inline_orig_text", "")
         orig_fs = getattr(self, "_inline_orig_font_size", None)
+        orig_rect = getattr(self, "_inline_orig_rect", None)
         self._inline_editor = None
         self._inline_uid = None
         text = ed.text()
@@ -2828,6 +2892,9 @@ class CanvasView(QGraphicsView):
             it.text = orig_text
             if orig_fs is not None and (not commit or getattr(it, "auto_fit", False)):
                 it.font_size = orig_fs
+            if orig_rect is not None and hasattr(it, "rect"):
+                it.prepareGeometryChange()
+                it.rect = QRectF(orig_rect)
             it.update()
         if commit and sc is not None and uid is not None and it is not None:
             if it.kind == "text" and not text.strip():
@@ -2835,9 +2902,13 @@ class CanvasView(QGraphicsView):
                 it = None
             else:
                 props = {"text": text}
-                if isinstance(it, TextItem) and getattr(it, "auto_fit", False) and not it.curved:
-                    props["font_size"] = it.compute_auto_fit_size(it.rect, text)
-                    props["auto_fit"] = True
+                if isinstance(it, TextItem) and not it.curved:
+                    if getattr(it, "auto_fit", False):
+                        props["font_size"] = it.compute_auto_fit_size(it.rect, text)
+                        props["auto_fit"] = True
+                    else:
+                        final_rect = it.compute_manual_box_rect(text, base_rect=orig_rect)
+                        props["rect"] = [final_rect.x(), final_rect.y(), final_rect.width(), final_rect.height()]
                 sc.update_items([it], "Edit Text", **props)
         self.hover_popup.unlock()
         parent_editor = self.parent()

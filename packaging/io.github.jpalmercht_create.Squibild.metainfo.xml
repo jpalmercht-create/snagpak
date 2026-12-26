@@ -65,6 +65,17 @@
     <binary>snagpak</binary>
   </provides>
   <releases>
+    <release version="5.0.2" date="2026-12-25">
+      <description>
+        <p>Second 5.0 fix pass with GPU selection for AI Enhance, off-thread per-action history saving, Auto/Manual text sizing, and an in-app update checker:</p>
+        <ul>
+          <li>Enumerates Vulkan devices to select hardware GPUs (skipping llvmpipe/lavapipe CPU drivers) and displays the chosen GPU in the Enhance dialog.</li>
+          <li>Records undo history incrementally without replaying setIndex() and writes image/history files off the GUI thread.</li>
+          <li>Adds Auto vs. Manual text sizing with an Auto option in the font-size selector.</li>
+          <li>Adds a non-blocking in-app update checker (once per 24 h, Settings toggle, Help menu).</li>
+        </ul>
+      </description>
+    </release>
     <release version="5.0.1" date="2026-12-25">
       <description>
         <p>5.0.1 polish and stability fixes from Linux Wayland testing:</p>

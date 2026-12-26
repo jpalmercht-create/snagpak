@@ -14,7 +14,7 @@ from .qt import (QApplication, QButtonGroup, QCheckBox, QColorDialog, QComboBox,
 
 from . import effects
 from .canvas import CanvasScene, CanvasView, copy_image_to_clipboard
-from .hover_box import (BLUR_LABELS, CALLOUT_STYLE_LABELS, CAP_LABELS, STEP_SHAPE_LABELS,
+from .hover_box import (BLUR_LABELS, CALLOUT_STYLE_LABELS, CAP_LABELS, FontSizeCombo, STEP_SHAPE_LABELS,
                         TEXTURE_LABELS, ColorSwatchButton)
 from .icons import icon
 from .items import BlurItem, ImageItem, TextItem, color_to_str, STEP_STYLE_LABELS, format_step_label
@@ -152,6 +152,10 @@ class EnhanceDialog(QDialog):
         self._src = effects.to_argb(source_img)
         self._realesrgan_path = realesrgan_path
         self._ai_bin = effects.find_realesrgan(realesrgan_path)
+        self._gpu_probe = (
+            effects.probe_vulkan_devices(self._ai_bin)
+            if self._ai_bin else {"gpu_id": None, "gpu_name": "", "is_cpu_only": False, "devices": []}
+        )
 
         lay = QVBoxLayout(self)
         top = QHBoxLayout()
@@ -166,6 +170,11 @@ class EnhanceDialog(QDialog):
         if self._ai_bin:
             self.mode_combo.addItem("AI Super-Resolution (Real-ESRGAN)", "ai")
         self.mode_combo.addItem("Fast Resampling (Lanczos + Detail)", "lanczos")
+        if self._ai_bin and self._gpu_probe.get("is_cpu_only"):
+            # Only a CPU/software Vulkan driver exists; default to Fast mode to avoid freezing
+            idx = self.mode_combo.findData("lanczos")
+            if idx >= 0:
+                self.mode_combo.setCurrentIndex(idx)
         top.addWidget(self.mode_combo)
         top.addStretch(1)
         lay.addLayout(top)
@@ -203,8 +212,23 @@ class EnhanceDialog(QDialog):
         lay.addLayout(prev_row)
 
         if self._ai_bin:
-            ai_note = (f"Offline AI super-resolution ready ({self._ai_bin}). "
-                       "Automatically falls back to built-in Lanczos if no Vulkan GPU is available.")
+            if self._gpu_probe.get("is_cpu_only"):
+                cpu_name = self._gpu_probe.get("gpu_name") or "llvmpipe"
+                ai_note = (
+                    f"Warning: Only a CPU/software Vulkan driver ({cpu_name}) was detected — "
+                    "AI Enhance would be very slow, so Fast mode is selected."
+                )
+            elif self._gpu_probe.get("gpu_name"):
+                ai_note = (
+                    f"Offline AI super-resolution ready — GPU: {self._gpu_probe['gpu_name']} "
+                    f"(device {self._gpu_probe['gpu_id']}). "
+                    "Live preview uses fast mode; full AI runs on Apply."
+                )
+            else:
+                ai_note = (
+                    f"Offline AI super-resolution ready ({self._ai_bin}). "
+                    "Live preview uses fast mode; full AI runs on Apply and falls back to Lanczos if no Vulkan GPU is available."
+                )
         else:
             ai_note = ("Using built-in Lanczos + detail sharpening (no bundled/system Vulkan AI upscaler found). "
                        "Works completely offline.")
@@ -797,6 +821,10 @@ class EditorWidget(QWidget):
         self.scenes: dict[int, CanvasScene] = {}
         self.current_id: int | None = None
         self.scene: CanvasScene | None = None
+        from concurrent.futures import ThreadPoolExecutor
+        self._save_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="squibild-save")
+        self._last_save_future = None
+        self._in_memory_thumbs: dict[int, QImage] = {}
         self._autosave = QTimer(self)
         self._autosave.setSingleShot(True)
         self._autosave.setInterval(1200)
@@ -1455,8 +1483,10 @@ class EditorWidget(QWidget):
         self._install_font_hover_preview(self.font_combo, ("text",))
         self.font_combo.currentTextChanged.connect(lambda v: self._set_opt({"font_family": v}, ("text",), {"font_family": v}))
         l.addWidget(self.font_combo)
-        self.font_spin = self._spin(6, 200, s.font_size, lambda v: self._set_opt(
-            {"font_size": int(v)}, ("text",), {"font_size": int(v)}), "Font size")
+        self.font_spin = FontSizeCombo()
+        self.font_spin.set_auto()
+        self.font_size_combo = self.font_spin
+        self.font_spin.size_chosen.connect(self._on_text_font_size_chosen)
         l.addWidget(self.font_spin)
         l.addWidget(QLabel("Color"))
         self.text_color_btn = ColorSwatchButton(s.text_color, "Text color")
@@ -2069,6 +2099,17 @@ class EditorWidget(QWidget):
                     props["ctrl2"] = [c2.x(), c2.y()]
                 self.scene.update_items([it], "Curve", **props)
 
+    def _on_text_font_size_chosen(self, val):
+        if val is None:
+            self._set_opt({}, ("text",), {"auto_fit": True})
+        else:
+            n = int(val)
+            self._set_opt({"font_size": n}, ("text",), {"font_size": n, "auto_fit": False})
+        if self.view._inline_editor is not None and self.scene is not None:
+            it = self.scene.item_by_uid(self.view._inline_uid)
+            if it is not None:
+                self.view._style_inline_editor(self.view._inline_editor, it)
+
     def _text_curved_toggled(self, checked: bool):
         if self._ctx_syncing:
             return
@@ -2185,7 +2226,12 @@ class EditorWidget(QWidget):
             combo(self.step_style_combo, self._step_style())
             # Text
             self.font_combo.blockSignals(True); self.font_combo.setCurrentText(s.font_family); self.font_combo.blockSignals(False)
-            spin(self.font_spin, s.font_size); color(self.text_color_btn, s.text_color)
+            sel_txt = [i for i in (self.scene.selected_annotations() if self.scene else []) if i.kind == "text"]
+            if len(sel_txt) == 1 and not getattr(sel_txt[0], "auto_fit", False):
+                self.font_spin.set_manual_size(sel_txt[0].font_size)
+            else:
+                self.font_spin.set_auto()
+            color(self.text_color_btn, s.text_color)
             check(self.text_bold_btn, s.text_bold); check(self.text_italic_btn, s.text_italic)
             check(self.text_under_btn, s.text_underline); check(self.text_outline_cb, s.text_outline_enabled)
             color(self.text_outline_btn, s.text_outline_color); spin(self.text_outline_width_spin, s.text_outline_width)
@@ -2519,8 +2565,10 @@ class EditorWidget(QWidget):
             self.view._app_filter_installed = False
 
         self.view.hover_popup.hide_now()
-        self.save_current()
         self._autosave.stop()
+        self.save_current(sync=True)
+        self.wait_for_saves()
+        self._save_pool.shutdown(wait=True)
         self.view.setScene(None)
         for sc in self.scenes.values():
             sc.blockSignals(True)
@@ -2755,24 +2803,51 @@ class EditorWidget(QWidget):
             self.act_undo.setToolTip(f"Undo {sc.undo_stack.undoText()}")
             self.act_redo.setToolTip(f"Redo {sc.undo_stack.redoText()}")
 
-    def save_current(self):
+    def wait_for_saves(self, timeout: float = 5.0) -> None:
+        """F5: Wait for any queued background save to finish."""
+        fut = self._last_save_future
+        if fut is not None:
+            try:
+                fut.result(timeout=timeout)
+            except Exception:
+                pass
+
+    def save_current(self, sync: bool = False):
         sc, cid = self.scene, self.current_id
         if sc is None or cid is None or sc.undo_stack.isClean() or not self.library.exists(cid):
             return
         if sc.is_interacting():
             self._autosave.start()
             return
-        self.library.update_capture(cid, image=sc.base_image, elements=sc.elements(),
-                                    thumbnail=sc.render_composite())
+        img_copy = QImage(sc.base_image)
+        thumb_copy = sc.render_composite()
+        elements = sc.elements()
         snaps, hidx = sc.export_undo_history(max_steps=15)
-        self.library.save_history(cid, snaps, hidx)
+        img_path, thumb_path = self.library.update_capture_metadata(
+            cid, width=img_copy.width(), height=img_copy.height(), elements=elements,
+        )
+        self._in_memory_thumbs[cid] = thumb_copy
         sc.undo_stack.setClean()
+
+        lib = self.library
+        def _disk_write():
+            lib.write_capture_files(img_path, thumb_path, image=img_copy, thumbnail=thumb_copy)
+            lib.save_history(cid, snaps, hidx)
+
+        if sync:
+            self.wait_for_saves()
+            _disk_write()
+        else:
+            self._last_save_future = self._save_pool.submit(_disk_write)
         self.document_saved.emit(cid)
         self.refresh_tray()
 
     def refresh_tray(self, rows: list[dict] | None = None):
         rows = self.library.recent(40) if rows is None else rows
-        thumbs = {r["id"]: self.library.load_thumbnail(r["id"]) for r in rows}
+        thumbs = {
+            r["id"]: (self._in_memory_thumbs.get(r["id"]) or self.library.load_thumbnail(r["id"]))
+            for r in rows
+        }
         self.tray.populate(rows, thumbs, self.current_id)
 
     # ---------------------------------------------------------------- actions

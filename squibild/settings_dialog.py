@@ -37,6 +37,9 @@ class SettingsDialog(QDialog):
         gf.addRow(self.auto_copy)
         self.auto_open = QCheckBox("Open new captures in the editor"); self.auto_open.setChecked(settings.auto_open_editor)
         gf.addRow(self.auto_open)
+        self.check_updates = QCheckBox("Check for updates automatically")
+        self.check_updates.setChecked(bool(getattr(settings, "check_updates", True)))
+        gf.addRow(self.check_updates)
         self.backend = QComboBox()
         backends = ["auto", "windows", "qt"] if sys.platform == "win32" else ["auto", "portal", "gnome-screenshot", "grim", "spectacle", "qt"]
         self.backend.addItems(backends)
@@ -217,6 +220,7 @@ class SettingsDialog(QDialog):
         s.profiles = self.profiles
         s.active_profile = min(s.active_profile, len(self.profiles) - 1)
         s.realesrgan_path = self.realesrgan_edit.text().strip()
+        s.check_updates = self.check_updates.isChecked()
         s.tool_hotkeys = {
             k: (e.text().strip().upper()[:1] or DEFAULT_TOOL_HOTKEYS[k])
             for k, e in self.hotkey_edits.items()

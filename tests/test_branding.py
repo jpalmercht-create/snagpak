@@ -67,4 +67,4 @@ def test_app_name_is_squibild():
     from squibild import APP_NAME, APP_ID, __version__
     assert APP_NAME == "Squibild"
     assert "Squibild" in APP_ID
-    assert __version__ == "5.0.1"
+    assert __version__ == "5.0.2"

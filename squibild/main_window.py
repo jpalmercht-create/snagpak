@@ -1,13 +1,14 @@
 """Main window: capture bar, default-open Library sidebar, Editor / Library switcher."""
 from __future__ import annotations
 
+import os
 import sys
 
 from .qt import qt_exec, QSize, Qt, QTimer
 from .qt import QAction, QActionGroup, QImage, QKeySequence
 from .qt import (QApplication, QComboBox, QFileDialog, QInputDialog, QLabel,
                              QMainWindow, QMenu, QMessageBox, QSizePolicy, QSplitter,
-                             QStackedWidget, QStatusBar, QSystemTrayIcon, QToolBar, QWidget)
+                             QStackedWidget, QStatusBar, QSystemTrayIcon, QToolBar, QVBoxLayout, QWidget)
 
 from . import APP_NAME, __version__
 from .canvas import copy_image_to_clipboard
@@ -20,6 +21,10 @@ from .icons import app_icon, icon
 from .library import Library
 from .library_view import LibrarySidebarPanel, LibraryView
 from .settings_dialog import SettingsDialog
+from .updater import (
+    UpdateBanner, UpdateCheckWorker, UpdateDownloadWorker, UpdateInfo,
+    apply_downloaded_update, detect_install_type, select_release_asset, should_check_now,
+)
 
 STYLE = """
 QMainWindow, QWidget { font-size: 10pt; }
@@ -68,7 +73,19 @@ class MainWindow(QMainWindow):
         self.splitter.setSizes([1230, 230])
         self.splitter.setStretchFactor(0, 1)
         self.splitter.setStretchFactor(1, 0)
-        self.setCentralWidget(self.splitter)
+        self._central_host = QWidget()
+        _central_lay = QVBoxLayout(self._central_host)
+        _central_lay.setContentsMargins(0, 0, 0, 0)
+        _central_lay.setSpacing(0)
+        self.update_banner = UpdateBanner(self._central_host)
+        self.update_banner.update_now_clicked.connect(self._on_update_now)
+        self.update_banner.skip_version_clicked.connect(self._on_skip_update)
+        _central_lay.addWidget(self.update_banner)
+        _central_lay.addWidget(self.splitter, 1)
+        self.setCentralWidget(self._central_host)
+        self._pending_update: UpdateInfo | None = None
+        self._update_worker: UpdateCheckWorker | None = None
+        self._download_worker: UpdateDownloadWorker | None = None
         self.setStatusBar(QStatusBar())
         self._capture_delay = 0
         self._active_profile_idx = max(0, min(self.settings.active_profile, max(0, len(self.settings.profiles) - 1)))
@@ -92,6 +109,9 @@ class MainWindow(QMainWindow):
         self._win_hotkey = None
         self._tray_icon()
         self._init_windows_hotkey()
+        import os as _os
+        if not _os.environ.get("PYTEST_CURRENT_TEST"):
+            QTimer.singleShot(2500, self._maybe_check_updates_on_startup)
         self.show_editor()
 
     # ---------------------------------------------------------------- UI
@@ -166,6 +186,8 @@ class MainWindow(QMainWindow):
 
         # Help menu
         self.menu_help = mb.addMenu("&Help")
+        self.act_check_updates = self.menu_help.addAction("Check for Updates...", lambda: self.check_for_updates(manual=True))
+        self.menu_help.addSeparator()
         self.act_about = self.menu_help.addAction(f"About {APP_NAME}", self.open_about)
 
         # Wire the compact Capture button at the start of the editor's tool toolbar
@@ -685,6 +707,109 @@ class MainWindow(QMainWindow):
                 return
             from pathlib import Path
             self.add_capture(img, title=Path(path).stem, source="file", action="editor")
+
+    # ---------------------------------------------------------- F10: in-app update checker
+    def _maybe_check_updates_on_startup(self) -> None:
+        if not getattr(self.settings, "check_updates", True):
+            return
+        if not should_check_now(getattr(self.settings, "last_update_check", 0.0)):
+            return
+        self.check_for_updates(manual=False)
+
+    def check_for_updates(self, manual: bool = False, fetcher=None) -> None:
+        itype = detect_install_type()
+        if manual and itype in ("snap", "flatpak"):
+            store = "Snap Store" if itype == "snap" else "Flathub / Flatpak"
+            QMessageBox.information(
+                self, "Updates",
+                f"{APP_NAME} {__version__} is installed via {store}, which updates it automatically.",
+            )
+            return
+        if self._update_worker is not None and self._update_worker.isRunning():
+            return
+        if manual:
+            self.statusBar().showMessage("Checking for updates...", 4000)
+        w = UpdateCheckWorker(__version__, manual=manual, fetcher=fetcher, parent=self)
+        w.result_ready.connect(self._on_update_check_result)
+        self._update_worker = w
+        w.start()
+
+    def _on_update_check_result(self, info: UpdateInfo | None, err: str, manual: bool) -> None:
+        import time as _time
+        if not err:
+            self.settings.last_update_check = _time.time()
+            self.settings.save()
+        if err:
+            if manual:
+                QMessageBox.information(
+                    self, "Check for Updates",
+                    f"Could not check for updates right now (offline or GitHub unreachable).\n\n{err}",
+                )
+            return
+        if info is None:
+            if manual:
+                QMessageBox.information(
+                    self, "Check for Updates",
+                    f"You are running the latest version of {APP_NAME} ({__version__}).",
+                )
+            return
+        skipped = str(getattr(self.settings, "skipped_update_version", "") or "").strip()
+        if not manual and skipped and skipped == info.version:
+            return
+        self._pending_update = info
+        self.update_banner.show_update(info, install_type=detect_install_type())
+
+    def _on_skip_update(self, version: str) -> None:
+        if version:
+            self.settings.skipped_update_version = version
+            self.settings.save()
+            self.statusBar().showMessage(f"Skipped update {version}", 4000)
+
+    def _on_update_now(self) -> None:
+        info = self._pending_update
+        if info is None:
+            return
+        itype = detect_install_type()
+        if itype in ("snap", "flatpak"):
+            store = "Snap Store" if itype == "snap" else "Flathub / Flatpak"
+            QMessageBox.information(
+                self, "Updates",
+                f"{APP_NAME} is installed via {store}, which updates it automatically.",
+            )
+            return
+        asset = select_release_asset(info.assets, itype)
+        if asset is None or not asset.get("browser_download_url"):
+            from .qt import QDesktopServices, QUrl
+            QDesktopServices.openUrl(QUrl(info.html_url))
+            return
+        from pathlib import Path
+        url = str(asset["browser_download_url"])
+        name = str(asset.get("name") or f"squibild-{info.version}")
+        if itype == "appimage" and os.environ.get("APPIMAGE"):
+            dest = Path(os.environ["APPIMAGE"]).with_name(name)
+        else:
+            dest = Path.home() / "Downloads" / name
+        self.update_banner.btn_update.setEnabled(False)
+        self.update_banner.btn_update.setText("Downloading...")
+        self.statusBar().showMessage(f"Downloading {name}...", 8000)
+        dw = UpdateDownloadWorker(url, dest, parent=self)
+        dw.finished_download.connect(lambda p, e, it=itype: self._on_update_downloaded(p, e, it))
+        self._download_worker = dw
+        dw.start()
+
+    def _on_update_downloaded(self, path_str: str, err: str, install_type: str) -> None:
+        self.update_banner.btn_update.setEnabled(True)
+        self.update_banner.btn_update.setText("Update now")
+        if err or not path_str:
+            QMessageBox.warning(self, "Update Download Failed", f"Could not download the update:\n{err}")
+            return
+        from pathlib import Path
+        ok, msg = apply_downloaded_update(install_type, Path(path_str))
+        self.update_banner.hide()
+        if ok:
+            QMessageBox.information(self, "Update Ready", msg)
+        else:
+            QMessageBox.warning(self, "Update", msg)
 
     def closeEvent(self, e):
         if getattr(self, "_win_hotkey", None) is not None:

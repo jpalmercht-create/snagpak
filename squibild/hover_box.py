@@ -135,6 +135,97 @@ class ColorSwatchButton(QToolButton):
             self._popup_open = False
 
 
+
+FONT_SIZE_PRESETS = ["Auto", "8", "10", "12", "14", "16", "18", "20", "24", "28", "32", "36", "48", "60", "72", "96", "120"]
+
+
+class FontSizeCombo(QComboBox):
+    """F9: Editable font-size selector with 'Auto' as first entry and manual numeric sizes."""
+
+    size_chosen = pyqtSignal(object)  # None for Auto, or int (6..200) for Manual
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setEditable(True)
+        self.addItems(FONT_SIZE_PRESETS)
+        self.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
+        self.setMinimumWidth(68)
+        self.setMaximumWidth(86)
+        self.setToolTip("Font size (Auto shrinks to fit the box; pick a number for fixed size)")
+        self._last_manual = 18
+        self._emitting = False
+        self.activated.connect(self._on_activated)
+        if self.lineEdit() is not None:
+            self.lineEdit().editingFinished.connect(self._on_editing_finished)
+
+    def _emit_text(self, txt: str) -> None:
+        if self._emitting:
+            return
+        t = (txt or "").strip()
+        if t.lower() == "auto" or not t:
+            self._emitting = True
+            try:
+                self.setCurrentIndex(0)
+            finally:
+                self._emitting = False
+            self.size_chosen.emit(None)
+            return
+        try:
+            n = max(6, min(200, int(round(float(t)))))
+        except ValueError:
+            return
+        self._last_manual = n
+        self._emitting = True
+        try:
+            self.setEditText(str(n))
+        finally:
+            self._emitting = False
+        self.size_chosen.emit(n)
+
+    def _on_activated(self, idx: int) -> None:
+        self._emit_text(self.itemText(idx))
+
+    def _on_editing_finished(self) -> None:
+        self._emit_text(self.currentText())
+
+    def set_auto(self) -> None:
+        self.blockSignals(True)
+        self.setCurrentIndex(0)
+        self.setEditText("Auto")
+        self.blockSignals(False)
+
+    def set_manual_size(self, size: int) -> None:
+        n = max(6, min(200, int(round(size))))
+        self._last_manual = n
+        self.blockSignals(True)
+        idx = self.findText(str(n))
+        if idx >= 0:
+            self.setCurrentIndex(idx)
+        else:
+            self.setCurrentIndex(-1)
+            self.setEditText(str(n))
+        self.blockSignals(False)
+
+    def is_auto(self) -> bool:
+        return self.currentText().strip().lower() == "auto"
+
+    def current_size(self) -> int | None:
+        if self.is_auto():
+            return None
+        try:
+            return max(6, min(200, int(round(float(self.currentText().strip())))))
+        except ValueError:
+            return self._last_manual
+
+    # Compatibility shims if callers treat this like a QSpinBox
+    def value(self) -> int:
+        sz = self.current_size()
+        return self._last_manual if sz is None else sz
+
+    def setValue(self, v: int) -> None:
+        self.set_manual_size(int(v))
+
+
 class HoverEditPopup(QFrame):
     """Floating edit box shown near a hovered or inline-edited non-flattened annotation."""
 
@@ -802,9 +893,17 @@ class HoverEditPopup(QFrame):
         fc.setCurrentText(item.font_family)
         fc.currentTextChanged.connect(lambda v: self._update("Font", font_family=v))
         r1.addWidget(fc)
-        fs = QSpinBox()
-        fs.setRange(6, 200); fs.setValue(item.font_size)
-        fs.valueChanged.connect(lambda v: self._update("Font Size", font_size=int(v)))
+        fs = FontSizeCombo()
+        if getattr(item, "auto_fit", False):
+            fs.set_auto()
+        else:
+            fs.set_manual_size(item.font_size)
+        def _on_fs(v):
+            if v is None:
+                self._update("Auto Font Size", auto_fit=True)
+            else:
+                self._update("Font Size", font_size=int(v), auto_fit=False)
+        fs.size_chosen.connect(_on_fs)
         r1.addWidget(fs)
         cbtn = ColorSwatchButton(item.text_color, "Font color")
         cbtn.color_changed.connect(lambda c: self._update("Text Color", text_color=color_to_str(c)))

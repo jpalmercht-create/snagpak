@@ -4,6 +4,21 @@ All notable changes to Squibild (formerly SnagPak, and before that SnapTray) are
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses [Semantic Versioning](https://semver.org/).
 
+## [5.0.2] - 2026-12-25
+
+### Added
+
+- **In-app update checker (F10)**: checks the public GitHub Releases API once per 24 h on startup (off the GUI thread, sending no personal data) and shows a non-blocking banner with release-note highlights, **Update now**, **Install later**, and **Skip this version**. Detects `.deb`, AppImage, Windows, Snap, and Flatpak installs (noting automatic store updates for Snap/Flatpak). Added **Settings > Check for updates automatically** and **Help > Check for Updates...**.
+
+### Fixed
+
+- **AI Enhance Vulkan GPU selection (F3)**: enumerates Vulkan devices from `realesrgan-ncnn-vulkan`, automatically picks a hardware GPU with `-g` (skipping `llvmpipe`/`lavapipe` CPU drivers), shows the chosen GPU in the Enhance dialog, warns and falls back to Fast mode when only a CPU Vulkan driver is present, and keeps live previews strictly on Fast mode.
+- **Per-action history persistence off the GUI thread (F5)**: replaced `undo_stack.setIndex()` replay in `export_undo_history()` with incremental snapshot recording, moved PNG and history JSON disk writes to a background worker thread, committed one undo command per drag/resize on release, and merged consecutive arrow nudges into a single undo action.
+
+### Changed
+
+- **Text Auto vs. Manual sizing (F9)**: replaced the Text font-size spinner with an editable selector whose first entry is **Auto** (default for new boxes). In **Auto**, the box stays fixed and text starts from box height (capped at 72 pt, floored at 8 pt), wrapping at box width and shrinking only on overflow. In **Manual** (any chosen number), font size stays fixed and the box grows taller line by line as you type (and wider only for an over-long word).
+
 ## [5.0.1] - 2026-12-25
 
 ### Fixed

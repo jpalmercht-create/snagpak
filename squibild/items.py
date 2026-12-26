@@ -928,17 +928,24 @@ class TextItem(RectItem):
         self.ctrl1 = QPointF(33, -30)
         self.ctrl2 = QPointF(66, -30)
 
+    AUTO_FIT_MIN = 8
+    AUTO_FIT_MAX = 72
+
     def compute_auto_fit_size(self, rect: QRectF | None = None, text: str | None = None) -> int:
-        """F9: Compute largest integer font size (8..200) whose wrapped text fits inside *rect*."""
+        """F9: Shrink-to-fit font size (8..72) for Auto mode.
+
+        Starts from box height (~1 line fills the box, capped at 72, floored at 8),
+        wraps at the box width, and shrinks only when wrapped text overflows the box.
+        """
         r = QRectF(rect if rect is not None else self.rect).normalized()
         inner = r.adjusted(self.PAD, self.PAD, -self.PAD, -self.PAD)
         avail_w = max(12.0, inner.width())
         avail_h = max(12.0, inner.height())
+        start_sz = max(self.AUTO_FIT_MIN, min(self.AUTO_FIT_MAX, int(round(avail_h * 0.68))))
         sample = (self.text if text is None else text)
         if not sample.strip():
-            # Empty box: size nicely to ~68% of inner height
-            return max(8, min(200, int(round(avail_h * 0.68))))
-        lo, hi, best = 8, min(200, max(8, int(round(avail_h)))), 8
+            return start_sz
+        lo, hi, best = self.AUTO_FIT_MIN, start_sz, self.AUTO_FIT_MIN
         tf = getattr(Qt, 'TextFlag', Qt)
         flags = int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop | tf.TextWordWrap)
         while lo <= hi:
@@ -954,7 +961,38 @@ class TextItem(RectItem):
                 lo = mid + 1
             else:
                 hi = mid - 1
-        return max(8, min(200, best))
+        return max(self.AUTO_FIT_MIN, min(self.AUTO_FIT_MAX, best))
+
+    def compute_manual_box_rect(self, text: str | None = None, base_rect: QRectF | None = None) -> QRectF:
+        """F9: In Manual mode, keep font_size fixed and grow the box as text is typed.
+
+        Wraps at the drawn width, grows taller line by line, and grows wider only if
+        a single word is wider than the box.
+        """
+        base = QRectF(base_rect if base_rect is not None else self.rect).normalized()
+        sample = self.text if text is None else text
+        f = self.make_font()
+        fm = QFontMetricsF(f)
+        base_inner_w = max(20.0, base.width() - 2 * self.PAD)
+        # Grow width only if a single word exceeds the drawn inner width
+        max_word_w = 0.0
+        for token in sample.split():
+            w = fm.horizontalAdvance(token)
+            if w > max_word_w:
+                max_word_w = w
+        if max_word_w > base_inner_w:
+            need_w = float(math.ceil(max_word_w)) + 2 * self.PAD + 4.0
+        else:
+            need_w = base.width()
+        avail_w = max(20.0, need_w - 2 * self.PAD)
+        tf = getattr(Qt, 'TextFlag', Qt)
+        flags = int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop | tf.TextWordWrap)
+        measure_txt = sample if sample else " "
+        if measure_txt.endswith("\n"):
+            measure_txt = measure_txt + " "
+        br = fm.boundingRect(QRectF(0.0, 0.0, avail_w, 100000.0), flags, measure_txt)
+        need_h = max(base.height(), float(math.ceil(br.height())) + 2 * self.PAD + 4.0)
+        return QRectF(base.left(), base.top(), need_w, need_h)
 
     def geometry(self):
         d = super().geometry()

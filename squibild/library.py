@@ -231,6 +231,37 @@ class Library:
         self.db.execute(f"UPDATE captures SET {', '.join(sets)} WHERE id = ?", (*args, cid))
         self.db.commit()
 
+    def update_capture_metadata(self, cid: int, *, width: int, height: int,
+                                elements: list | None = None) -> tuple[str, str]:
+        """F5: Fast SQLite metadata update on the GUI thread; returns (image_path, thumb_path) for async disk write."""
+        row = self._row(cid)
+        sets = ["updated_at = ?", "width = ?", "height = ?"]
+        args: list = [_now().strftime(FMT), int(width), int(height)]
+        if elements is not None:
+            sets.append("elements_json = ?")
+            args.append(json.dumps(elements))
+        self.db.execute(f"UPDATE captures SET {', '.join(sets)} WHERE id = ?", (*args, cid))
+        self.db.commit()
+        return str(row["image_path"]), str(row["thumb_path"])
+
+    @staticmethod
+    def write_capture_files(img_path: str, thumb_path: str,
+                            image: QImage | None = None, thumbnail: QImage | None = None) -> None:
+        """F5: Write capture image and thumbnail PNGs to disk (safe to run off the GUI thread)."""
+        if image is not None:
+            p = Path(img_path)
+            p.parent.mkdir(parents=True, exist_ok=True)
+            tmp = p.with_suffix(".png.tmp")
+            image.save(str(tmp), "PNG")
+            tmp.replace(p)
+        if image is not None or thumbnail is not None:
+            src = thumbnail if thumbnail is not None else image
+            tp = Path(thumb_path)
+            tp.parent.mkdir(parents=True, exist_ok=True)
+            ttmp = tp.with_suffix(".png.tmp")
+            make_thumbnail(src).save(str(ttmp), "PNG")
+            ttmp.replace(tp)
+
     def rename(self, cid: int, title: str):
         self.update_capture(cid, title=title)
 

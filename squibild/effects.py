@@ -679,6 +679,92 @@ def _capped_target_size(w: int, h: int, scale: int) -> tuple[int, int]:
     return tw, th
 
 
+
+_SOFTWARE_GPU_MARKERS = (
+    "llvmpipe",
+    "lavapipe",
+    "swiftshader",
+    "microsoft basic render",
+    "software rasterizer",
+)
+
+_VULKAN_PROBE_CACHE: dict[str, dict] = {}
+
+
+def parse_vulkan_devices(output: str) -> list[tuple[int, str]]:
+    """Parse ncnn / realesrgan-ncnn-vulkan startup lines like '[0 Intel(R) UHD Graphics]  queueC=...'."""
+    import re
+    seen: set[int] = set()
+    devices: list[tuple[int, str]] = []
+    for m in re.finditer(r"\[(\d+)\s+([^\]]+)\]", output or ""):
+        idx = int(m.group(1))
+        name = m.group(2).strip()
+        if idx not in seen and name:
+            seen.add(idx)
+            devices.append((idx, name))
+    return devices
+
+
+def is_software_vulkan_device(name: str) -> bool:
+    """Return True if *name* identifies a CPU/software Vulkan driver (llvmpipe, lavapipe, etc.)."""
+    low = (name or "").strip().lower()
+    if any(m in low for m in _SOFTWARE_GPU_MARKERS):
+        return True
+    # Match standalone 'cpu' token (e.g. 'CPU', 'Vulkan CPU') without matching GPU names
+    import re
+    return bool(re.search(r"\bcpu\b", low))
+
+
+def select_vulkan_gpu(devices: list[tuple[int, str]]) -> dict:
+    """Choose the best non-software Vulkan GPU from *devices*.
+
+    Returns dict with keys: gpu_id (int | None), gpu_name (str), is_cpu_only (bool), devices (list).
+    """
+    if not devices:
+        return {"gpu_id": None, "gpu_name": "", "is_cpu_only": False, "devices": []}
+    hw = [d for d in devices if not is_software_vulkan_device(d[1])]
+    if hw:
+        return {"gpu_id": hw[0][0], "gpu_name": hw[0][1], "is_cpu_only": False, "devices": list(devices)}
+    return {"gpu_id": None, "gpu_name": devices[0][1], "is_cpu_only": True, "devices": list(devices)}
+
+
+def clear_vulkan_probe_cache() -> None:
+    _VULKAN_PROBE_CACHE.clear()
+
+
+def probe_vulkan_devices(exe: str, timeout: float = 5.0, use_cache: bool = True) -> dict:
+    """Enumerate Vulkan devices by running *exe* with a fast non-processing probe and parsing [N name]."""
+    import subprocess
+    import tempfile
+    from pathlib import Path
+
+    if not exe:
+        return {"gpu_id": None, "gpu_name": "", "is_cpu_only": False, "devices": []}
+    if use_cache and exe in _VULKAN_PROBE_CACHE:
+        return dict(_VULKAN_PROBE_CACHE[exe])
+
+    devices: list[tuple[int, str]] = []
+    try:
+        with tempfile.TemporaryDirectory(prefix="squibild-vkprobe-") as td:
+            missing_in = str(Path(td) / "probe_nonexistent_in.png")
+            missing_out = str(Path(td) / "probe_out.png")
+            proc = subprocess.run(
+                [exe, "-i", missing_in, "-o", missing_out, "-s", "4"],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                timeout=max(1.0, float(timeout)),
+            )
+            combined = ((proc.stdout or b"") + b"\n" + (proc.stderr or b"")).decode("utf-8", errors="replace")
+            devices = parse_vulkan_devices(combined)
+    except Exception:
+        devices = []
+
+    res = select_vulkan_gpu(devices)
+    if use_cache:
+        _VULKAN_PROBE_CACHE[exe] = dict(res)
+    return res
+
+
 def build_realesrgan_cmd(exe: str, in_path: str, out_path: str, scale: int,
                          models_dir: str | None = None, tile_size: int = 128,
                          gpu_id: str | None = None) -> list[str]:
@@ -746,52 +832,71 @@ def enhance_upscale_detailed(
         info["fallback_reason"] = "Real-ESRGAN binary not found; used Fast mode instead."
 
     if exe is not None:
+        import os
+        env_gpu = os.environ.get("SQUIBILD_REALESRGAN_GPU", "").strip()
+        chosen_gpu: str | None = env_gpu if env_gpu else None
+        skip_ai = False
+        if chosen_gpu is None:
+            probe = probe_vulkan_devices(exe)
+            info["gpu_id"] = probe.get("gpu_id")
+            info["gpu_name"] = probe.get("gpu_name", "")
+            info["is_cpu_only"] = bool(probe.get("is_cpu_only", False))
+            if probe.get("is_cpu_only"):
+                skip_ai = True
+                info["fallback_reason"] = (
+                    f"Only a CPU/software Vulkan driver ({probe.get('gpu_name') or 'llvmpipe'}) "
+                    "was detected; used Fast mode instead of slow CPU AI."
+                )
+            elif probe.get("gpu_id") is not None:
+                chosen_gpu = str(probe["gpu_id"])
+
         proc = None
         try:
-            models = realesrgan_models_dir(exe)
-            with tempfile.TemporaryDirectory(prefix="squibild-esrgan-") as td:
-                in_p = Path(td) / "in.png"
-                out_p = Path(td) / "out.png"
-                ai_in.save(in_p, "PNG")
-                cmd = build_realesrgan_cmd(exe, str(in_p), str(out_p), sc, models_dir=models)
-                proc = subprocess.Popen(
-                    cmd,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE,
-                )
-                deadline = time.monotonic() + max(1.0, float(timeout))
-                while proc.poll() is None:
-                    if callable(cancel_check) and cancel_check():
-                        proc.terminate()
-                        try:
-                            proc.wait(timeout=2.0)
-                        except Exception:
-                            proc.kill()
-                        info["cancelled"] = True
-                        return QImage(img), QPoint(0, 0), info
-                    if time.monotonic() > deadline:
-                        proc.terminate()
-                        try:
-                            proc.wait(timeout=2.0)
-                        except Exception:
-                            proc.kill()
-                        info["fallback_reason"] = f"AI Enhance timed out after {int(timeout)}s; fell back to Fast mode."
-                        proc = None
-                        break
-                    time.sleep(0.05)
+            if not skip_ai:
+                models = realesrgan_models_dir(exe)
+                with tempfile.TemporaryDirectory(prefix="squibild-esrgan-") as td:
+                    in_p = Path(td) / "in.png"
+                    out_p = Path(td) / "out.png"
+                    ai_in.save(in_p, "PNG")
+                    cmd = build_realesrgan_cmd(exe, str(in_p), str(out_p), sc, models_dir=models, gpu_id=chosen_gpu)
+                    proc = subprocess.Popen(
+                        cmd,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
+                    )
+                    deadline = time.monotonic() + max(1.0, float(timeout))
+                    while proc.poll() is None:
+                        if callable(cancel_check) and cancel_check():
+                            proc.terminate()
+                            try:
+                                proc.wait(timeout=2.0)
+                            except Exception:
+                                proc.kill()
+                            info["cancelled"] = True
+                            return QImage(img), QPoint(0, 0), info
+                        if time.monotonic() > deadline:
+                            proc.terminate()
+                            try:
+                                proc.wait(timeout=2.0)
+                            except Exception:
+                                proc.kill()
+                            info["fallback_reason"] = f"AI Enhance timed out after {int(timeout)}s; fell back to Fast mode."
+                            proc = None
+                            break
+                        time.sleep(0.05)
 
-                if proc is not None:
-                    _out, err = proc.communicate(timeout=5.0)
-                    if proc.returncode == 0 and out_p.is_file() and out_p.stat().st_size > 0:
-                        with Image.open(out_p) as opened:
-                            ai_img = opened.convert("RGBA")
-                        if ai_img.size != target_size:
-                            ai_img = ai_img.resize(target_size, Image.Resampling.LANCZOS)
-                        info["used_ai"] = True
-                    else:
-                        err_txt = (err or b"").decode("utf-8", errors="replace").strip().splitlines()
-                        hint = err_txt[-1][:140] if err_txt else f"exit code {proc.returncode}"
-                        info["fallback_reason"] = f"AI Enhance failed ({hint}); fell back to Fast mode."
+                    if proc is not None:
+                        _out, err = proc.communicate(timeout=5.0)
+                        if proc.returncode == 0 and out_p.is_file() and out_p.stat().st_size > 0:
+                            with Image.open(out_p) as opened:
+                                ai_img = opened.convert("RGBA")
+                            if ai_img.size != target_size:
+                                ai_img = ai_img.resize(target_size, Image.Resampling.LANCZOS)
+                            info["used_ai"] = True
+                        else:
+                            err_txt = (err or b"").decode("utf-8", errors="replace").strip().splitlines()
+                            hint = err_txt[-1][:140] if err_txt else f"exit code {proc.returncode}"
+                            info["fallback_reason"] = f"AI Enhance failed ({hint}); fell back to Fast mode."
         except Exception as exc:
             if proc is not None and proc.poll() is None:
                 try:

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "squibild"
-version = "5.0.1"
+version = "5.0.2"
 description = "Screen capture, annotation editor and capture library for Linux (Wayland-friendly) and Windows"
 readme = "README.md"
 license = { text = "MIT" }
