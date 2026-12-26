@@ -110,7 +110,7 @@ jobs:
           OUT=$(flatpak run --command=squibild io.github.jpalmercht_create.Squibild --version)
           echo "$OUT"
           echo "$OUT" | grep -q "$VERSION"
-          importflatpak run --env=PYTHONPATH=/app/lib/squibild --command=python3 io.github.jpalmercht_create.Squibild -c 'from squibild.effects; import find_realesrgan; p=find_realesrgan(); assert p, "bundled Real-ESRGAN missing"; print("Real-ESRGAN:", p)'
+          flatpak run --env=PYTHONPATH=/app/lib/squibild --command=python3 io.github.jpalmercht_create.Squibild -c 'from squibild.effects import find_realesrgan; p=find_realesrgan(); assert p, "bundled Real-ESRGAN missing"; print("Real-ESRGAN:", p)'
 
       - name: Upload Flatpak bundle
         uses: actions/upload-artifact@v4
