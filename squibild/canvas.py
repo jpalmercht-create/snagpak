@@ -680,6 +680,8 @@ class CanvasScene(QGraphicsScene):
         self._history_idx: int = 0
         self._last_undo_index: int = 0
         self.undo_stack.indexChanged.connect(self._on_undo_index_changed)
+        self._expanding_group_sel = False
+        self.selectionChanged.connect(self._expand_selection_to_groups)
 
     # ---------------------------------------------------------- hover hooks
     def on_item_hover_enter(self, item: AnnotationItem):
@@ -1122,10 +1124,16 @@ class CanvasScene(QGraphicsScene):
             return []
         new_dicts = []
         z = self.next_z()
+        group_map: dict[str, str] = {}
         for n, src in enumerate(sorted(dicts, key=lambda d: float(d.get("z", 0.0)))):
             d = dict(src)
             d["uid"] = uuid.uuid4().hex
             d["z"] = z + n
+            old_gid = d.get("group_id")
+            if old_gid:
+                if old_gid not in group_map:
+                    group_map[old_gid] = uuid.uuid4().hex[:12]
+                d["group_id"] = group_map[old_gid]
             new_dicts.append(d)
         if pos is not None:
             dx, dy = pos.x(), pos.y()
@@ -1383,6 +1391,52 @@ class CanvasScene(QGraphicsScene):
             self.delete_items(sel)
         elif self.marquee is not None:
             self.clear_marquee_area()
+
+    # ---------------------------------------------------------- G9: Group / Ungroup
+    def group_members(self, group_id: str | None) -> list[AnnotationItem]:
+        if not group_id:
+            return []
+        return [i for i in self.annotation_items() if getattr(i, "group_id", None) == group_id]
+
+    def _expand_selection_to_groups(self) -> None:
+        if getattr(self, "_expanding_group_sel", False):
+            return
+        sel = self.selected_annotations()
+        gids = {i.group_id for i in sel if getattr(i, "group_id", None)}
+        if not gids:
+            return
+        missing = [i for i in self.annotation_items() if i.group_id in gids and not i.isSelected()]
+        if not missing:
+            return
+        self._expanding_group_sel = True
+        try:
+            for it in missing:
+                it.setSelected(True)
+        finally:
+            self._expanding_group_sel = False
+
+    def group_selected(self) -> str | None:
+        """G9: Lock 2+ selected floating elements together as a single group (1 undo step)."""
+        sel = self.selected_annotations()
+        if len(sel) < 2:
+            return None
+        gid = uuid.uuid4().hex[:12]
+        self.update_items(sel, "Group", group_id=gid)
+        self.status_message.emit(f"Grouped {len(sel)} elements")
+        return gid
+
+    def ungroup_selected(self) -> bool:
+        """G9: Dissolve the group(s) of the currently selected elements (1 undo step)."""
+        sel = self.selected_annotations()
+        gids = {i.group_id for i in sel if getattr(i, "group_id", None)}
+        if not gids:
+            return False
+        members = [i for i in self.annotation_items() if i.group_id in gids]
+        if not members:
+            return False
+        self.update_items(members, "Ungroup", group_id=None)
+        self.status_message.emit(f"Ungrouped {len(members)} elements")
+        return True
 
     def update_items(self, items, _label="Edit", **props):
         changes = []
@@ -1923,8 +1977,30 @@ class CanvasScene(QGraphicsScene):
                     e.accept()
                     return
             if ann is not None:
+                # G9: Shift+click / Ctrl+click toggles item (or its whole group) in multi-selection
+                multi = bool(e.modifiers() & (Qt.KeyboardModifier.ShiftModifier | Qt.KeyboardModifier.ControlModifier))
+                if multi:
+                    members = self.group_members(ann.group_id) if ann.group_id else [ann]
+                    target_sel = not ann.isSelected()
+                    self._expanding_group_sel = True
+                    try:
+                        for m in members:
+                            m.setSelected(target_sel)
+                    finally:
+                        self._expanding_group_sel = False
+                    self._press_index = self.undo_stack.index()
+                    self._press_state = {i.uid: i.to_dict() for i in self.selected_annotations()}
+                    if target_sel:
+                        self.item_activated.emit(ann.uid)
+                    e.accept()
+                    return
+                if ann.group_id and not ann.isSelected():
+                    self.clearSelection()
+                    for m in self.group_members(ann.group_id):
+                        m.setSelected(True)
                 # v3.2: single-click only selects / moves; double-click edits text
                 super().mousePressEvent(e)
+                self._expand_selection_to_groups()
                 self._press_index = self.undo_stack.index()
                 self._press_state = {i.uid: i.to_dict() for i in self.selected_annotations()}
                 self.item_activated.emit(ann.uid)
@@ -1950,11 +2026,30 @@ class CanvasScene(QGraphicsScene):
             existing = self._annotation_at(pos)
             if existing is not None:
                 self._select_like_press = True
+                multi = bool(e.modifiers() & (Qt.KeyboardModifier.ShiftModifier | Qt.KeyboardModifier.ControlModifier))
+                if multi:
+                    members = self.group_members(existing.group_id) if existing.group_id else [existing]
+                    target_sel = not existing.isSelected()
+                    self._expanding_group_sel = True
+                    try:
+                        for m in members:
+                            m.setSelected(target_sel)
+                    finally:
+                        self._expanding_group_sel = False
+                    self._press_index = self.undo_stack.index()
+                    self._press_state = {i.uid: i.to_dict() for i in self.selected_annotations()}
+                    e.accept()
+                    return
                 if not existing.isSelected():
                     self.clearSelection()
-                    existing.setSelected(True)
+                    if existing.group_id:
+                        for m in self.group_members(existing.group_id):
+                            m.setSelected(True)
+                    else:
+                        existing.setSelected(True)
                 self.item_hovered.emit(existing)
                 super().mousePressEvent(e)
+                self._expand_selection_to_groups()
                 self._press_index = self.undo_stack.index()
                 self._press_state = {i.uid: i.to_dict() for i in self.selected_annotations()}
                 self.item_activated.emit(existing.uid)
@@ -2309,6 +2404,15 @@ class CanvasScene(QGraphicsScene):
         if e.matches(QKeySequence.StandardKey.Paste):
             self.paste_from_clipboard()
             return
+        if k == Qt.Key.Key_G and (e.modifiers() & Qt.KeyboardModifier.ControlModifier):
+            if e.modifiers() & Qt.KeyboardModifier.ShiftModifier:
+                if self.ungroup_selected():
+                    e.accept()
+                    return
+            else:
+                if self.group_selected() is not None:
+                    e.accept()
+                    return
         if self.tool == "crop" and k in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
             self.apply_crop()
             return
@@ -3147,10 +3251,24 @@ class CanvasView(QGraphicsView):
                 # Case B: floating element -> only the selected floating element(s)
                 if not ann.isSelected():
                     sc.clearSelection()
-                    ann.setSelected(True)
+                    if ann.group_id:
+                        for m in sc.group_members(ann.group_id):
+                            m.setSelected(True)
+                    else:
+                        ann.setSelected(True)
                 menu.addAction("Copy", sc.copy_selected_items_to_clipboard)
                 paste_act = menu.addAction("Paste", lambda: sc.paste_from_clipboard(scene_pos))
                 paste_act.setEnabled(has_cb)
+                sel = sc.selected_annotations()
+                sel_gids = {i.group_id for i in sel}
+                can_group = len(sel) >= 2 and not (len(sel_gids) == 1 and None not in sel_gids)
+                can_ungroup = any(getattr(i, "group_id", None) for i in sel)
+                if can_group or can_ungroup:
+                    menu.addSeparator()
+                    if can_group:
+                        menu.addAction("Group", sc.group_selected)
+                    if can_ungroup:
+                        menu.addAction("Ungroup", sc.ungroup_selected)
                 menu.addSeparator()
                 if ann.has_text:
                     menu.addAction("Edit Text", lambda u=ann.uid: self.start_inline_edit(u))

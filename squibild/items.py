@@ -211,6 +211,7 @@ class AnnotationItem(QGraphicsItem):
         self.shadow = False
         self.opacity_value = 1.0
         self.item_effects: list[dict] = []
+        self.group_id: str | None = None
         self.setFlags(QGraphicsItem.GraphicsItemFlag.ItemIsSelectable
                       | QGraphicsItem.GraphicsItemFlag.ItemIsMovable
                       | QGraphicsItem.GraphicsItemFlag.ItemSendsGeometryChanges)
@@ -264,6 +265,8 @@ class AnnotationItem(QGraphicsItem):
             "shadow": bool(self.shadow), "opacity": float(self.opacity_value),
             "item_effects": [dict(e) for e in self.item_effects],
         }
+        if self.group_id:
+            d["group_id"] = self.group_id
         d.update(self.geometry())
         return d
 
@@ -292,6 +295,7 @@ class AnnotationItem(QGraphicsItem):
             self.opacity_value = max(0.0, min(1.0, float(d["opacity"])))
         if "item_effects" in d:
             self.item_effects = [dict(e) for e in d["item_effects"]]
+        self.group_id = d.get("group_id") or None
         self.set_geometry(d)
         self.update()
 

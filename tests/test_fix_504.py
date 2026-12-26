@@ -449,3 +449,101 @@ def test_g8_live_enhanced_item_matches_deserialized_and_survives_move_and_crop(q
         assert (sc.base_image.width(), sc.base_image.height()) == (120, 80)
     finally:
         ed.shutdown()
+
+
+# ------------------------------------------------------------------ G9
+def test_g9_group_ungroup_multiselect_move_nudge_delete_undo_and_persistence(qapp, tmp_path, monkeypatch):
+    from squibild.qt import QContextMenuEvent
+    ed = _make_editor(tmp_path, monkeypatch, 600, 400)
+    try:
+        sc = ed.scene
+        r1 = RectItem(QRectF(0, 0, 50, 40)); r1.setPos(50, 50)
+        r2 = RectItem(QRectF(0, 0, 50, 40)); r2.setPos(160, 100)
+        r3 = RectItem(QRectF(0, 0, 50, 40)); r3.setPos(300, 100)
+        u1, u2, u3 = sc.add_items([r1.to_dict(), r2.to_dict(), r3.to_dict()], "Add 3")
+        i1, i2, i3 = sc.item_by_uid(u1), sc.item_by_uid(u2), sc.item_by_uid(u3)
+
+        # Shift+click multi-selection
+        class _ClickEv:
+            def __init__(self, pt, mods=Qt.KeyboardModifier.NoModifier):
+                self._pt, self._mods = pt, mods
+            def scenePos(self): return self._pt
+            def button(self): return Qt.MouseButton.LeftButton
+            def buttons(self): return Qt.MouseButton.LeftButton
+            def modifiers(self): return self._mods
+            def accept(self): pass
+
+        sc.clearSelection()
+        i1.setSelected(True)
+        sc.mousePressEvent(_ClickEv(QPointF(180, 120), Qt.KeyboardModifier.ShiftModifier))
+        assert i1.isSelected() and i2.isSelected() and not i3.isSelected()
+
+        # Context menu with 2+ selected offers "Group" (and not "Ungroup")
+        seen = []
+        monkeypatch.setattr(
+            "squibild.canvas.qt_exec",
+            lambda menu, *a, **kw: seen.extend(
+                act.text() for act in menu.actions() if not act.isSeparator()
+            ) if isinstance(menu, QMenu) else None,
+        )
+        vp_pt = ed.view.mapFromScene(QPointF(180, 120))
+        ed.view.contextMenuEvent(QContextMenuEvent(QContextMenuEvent.Reason.Mouse, vp_pt, ed.view.mapToGlobal(vp_pt)))
+        assert "Group" in seen
+        assert "Ungroup" not in seen
+
+        # Group -> 1 undo step
+        idx0 = sc.undo_stack.index()
+        gid = sc.group_selected()
+        assert gid is not None
+        assert sc.undo_stack.index() == idx0 + 1
+        assert i1.group_id == gid and i2.group_id == gid and i3.group_id is None
+
+        # Clicking/selecting any single member selects the whole group
+        sc.clearSelection()
+        i1.setSelected(True)
+        assert i1.isSelected() and i2.isSelected()
+
+        # Move & nudge act on all group members preserving relative offset
+        rel_dx = i2.pos().x() - i1.pos().x()
+        rel_dy = i2.pos().y() - i1.pos().y()
+        sc.move_items(sc.selected_annotations(), 30.0, 20.0)
+        assert abs((i2.pos().x() - i1.pos().x()) - rel_dx) < 1e-6
+        assert abs((i2.pos().y() - i1.pos().y()) - rel_dy) < 1e-6
+        assert abs(i1.pos().x() - 80.0) < 1e-6 and abs(i2.pos().x() - 190.0) < 1e-6
+
+        # Persistence in elements() and copy/paste (pasted copy gets its own new group_id)
+        elems = sc.elements()
+        by_uid = {d["uid"]: d for d in elems}
+        assert by_uid[u1]["group_id"] == gid and by_uid[u2]["group_id"] == gid
+        assert "group_id" not in by_uid[u3]
+
+        pasted_uids = sc.paste_snagpak_items([by_uid[u1], by_uid[u2]])
+        assert len(pasted_uids) == 2
+        p1, p2 = sc.item_by_uid(pasted_uids[0]), sc.item_by_uid(pasted_uids[1])
+        assert p1.group_id is not None and p1.group_id == p2.group_id and p1.group_id != gid
+
+        # Delete acts on whole group (1 undo step)
+        sc.clearSelection()
+        p1.setSelected(True)
+        assert p2.isSelected()
+        sc.delete_selected()
+        assert sc.item_by_uid(pasted_uids[0]) is None and sc.item_by_uid(pasted_uids[1]) is None
+
+        # Right-clicking a grouped object offers "Ungroup"
+        sc.clearSelection()
+        i1.setSelected(True)
+        seen.clear()
+        vp_pt2 = ed.view.mapFromScene(QPointF(95, 85))
+        ed.view.contextMenuEvent(QContextMenuEvent(QContextMenuEvent.Reason.Mouse, vp_pt2, ed.view.mapToGlobal(vp_pt2)))
+        assert "Ungroup" in seen
+        assert "Group" not in seen
+
+        # Ungroup -> 1 undo step, and Undo re-groups
+        idx_u = sc.undo_stack.index()
+        assert sc.ungroup_selected() is True
+        assert sc.undo_stack.index() == idx_u + 1
+        assert i1.group_id is None and i2.group_id is None
+        sc.undo_stack.undo()
+        assert i1.group_id == gid and i2.group_id == gid
+    finally:
+        ed.shutdown()
