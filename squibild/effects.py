@@ -217,6 +217,37 @@ def _seam_profile(length: int, edge_style: str, amp: int = 8, seed: int = 19) ->
     return [0.0] * length
 
 
+def _blur_gap_edges(out: QImage, horizontal: bool, edge_a: int, edge_b: int,
+                   size_a: int, size_b: int) -> None:
+    """Blurred Edges + gap: soften each straight cut edge facing the transparent gap.
+
+    *edge_a* is where the first piece ends (gap starts) and *edge_b* where the second
+    piece begins (gap ends), along the cut axis. Each side is blurred on its own so the
+    gap stays transparent in the middle.
+    """
+    span = out.width() if horizontal else out.height()
+    for edge, avail, before in ((edge_a, size_a, True), (edge_b, size_b, False)):
+        band = min(14, avail, max(2, (edge_b - edge_a) // 2 + 2))
+        if band < 2:
+            continue
+        if before:
+            lo = edge - band
+        else:
+            lo = edge - band // 2
+        if horizontal:
+            strip = out.copy(0, lo, span, band + band // 2) if not before else out.copy(0, lo, span, band * 2)
+        else:
+            strip = out.copy(lo, 0, band + band // 2, span) if not before else out.copy(lo, 0, band * 2, span)
+        # Include transparent gap pixels so the blur feathers the edge into the gap.
+        blurred = gaussian_blur(strip, max(3, band // 2))
+        p2 = QPainter(out)
+        if horizontal:
+            p2.drawImage(0, lo, blurred)
+        else:
+            p2.drawImage(lo, 0, blurred)
+        p2.end()
+
+
 def cut_out(img: QImage, orientation: str, pos1: int, pos2: int,
             edge_style: str = "smooth", gap: bool = False, gap_px: int = 12) -> QImage:
     """Remove the slice between pos1 and pos2 across the entire image and stitch.
@@ -225,137 +256,141 @@ def cut_out(img: QImage, orientation: str, pos1: int, pos2: int,
                  'vertical'   (cuts across full height, removing cols pos1..pos2)
     edge_style:  'smooth' | 'blurred' | 'sawtooth' | 'wave' | 'torn'
     gap:         when True, leaves a transparent gap of *gap_px* between the two pieces.
+                 Both edges of the gap follow *edge_style* (the second edge is the same
+                 profile shifted by the gap width, so the gap keeps a constant width).
     """
     img = to_argb(img)
     w, h = img.width(), img.height()
     c1, c2 = sorted((int(pos1), int(pos2)))
     gp = max(1, int(gap_px)) if gap else 0
-    if orientation == "horizontal":
+    horizontal = orientation == "horizontal"
+    if horizontal:
         c1 = max(0, min(h - 1, c1))
         c2 = max(c1 + 1, min(h, c2))
         if c1 == 0 and c2 >= h:
             return new_image(w, 1)
         part_a = img.copy(0, 0, w, c1) if c1 > 0 else None
         part_b = img.copy(0, c2, w, h - c2) if c2 < h else None
-        eff_gap = gp if (part_a is not None and part_b is not None) else 0
+    else:
+        c1 = max(0, min(w - 1, c1))
+        c2 = max(c1 + 1, min(w, c2))
+        if c1 == 0 and c2 >= w:
+            return new_image(1, h)
+        part_a = img.copy(0, 0, c1, h) if c1 > 0 else None
+        part_b = img.copy(c2, 0, w - c2, h) if c2 < w else None
+    eff_gap = gp if (part_a is not None and part_b is not None) else 0
+    if horizontal:
         new_h = max(1, h - (c2 - c1) + eff_gap)
         out = new_image(w, new_h)
-        p = QPainter(out)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        if eff_gap > 0 or edge_style in ("smooth", "blurred") or part_a is None or part_b is None:
-            if part_a is not None:
-                p.drawImage(0, 0, part_a)
-            if part_b is not None:
+        new_len = new_h
+        along = w
+    else:
+        new_w = max(1, w - (c2 - c1) + eff_gap)
+        out = new_image(new_w, h)
+        new_len = new_w
+        along = h
+
+    p = QPainter(out)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    styled = edge_style in ("sawtooth", "wave", "torn")
+    if not styled or part_a is None or part_b is None:
+        if part_a is not None:
+            p.drawImage(0, 0, part_a)
+        if part_b is not None:
+            if horizontal:
                 p.drawImage(0, c1 + eff_gap, part_b)
-            p.end()
-            if eff_gap == 0 and edge_style == "blurred" and part_a is not None and part_b is not None:
-                band = min(14, c1, new_h - c1)
+            else:
+                p.drawImage(c1 + eff_gap, 0, part_b)
+        p.end()
+        if edge_style == "blurred" and part_a is not None and part_b is not None:
+            if eff_gap == 0:
+                band = min(14, c1, new_len - c1)
                 if band >= 2:
-                    strip = out.copy(0, c1 - band, w, band * 2)
+                    if horizontal:
+                        strip = out.copy(0, c1 - band, w, band * 2)
+                    else:
+                        strip = out.copy(c1 - band, 0, band * 2, h)
                     blurred = gaussian_blur(strip, max(3, band // 2))
                     p2 = QPainter(out)
-                    p2.drawImage(0, c1 - band, blurred)
+                    if horizontal:
+                        p2.drawImage(0, c1 - band, blurred)
+                    else:
+                        p2.drawImage(c1 - band, 0, blurred)
                     p2.end()
-            return out
-        # Styled jagged/wave/torn seam across the horizontal cut
-        amp = min(8, max(3, min(c1, new_h - c1) // 2))
-        prof = _seam_profile(w + 1, edge_style, amp=amp)
-        path_a = QPainterPath()
+            else:
+                size_b = new_len - (c1 + eff_gap)
+                _blur_gap_edges(out, horizontal, c1, c1 + eff_gap, c1, size_b)
+        return out
+
+    # Styled jagged/wave/torn seam. With a gap, the far piece's edge is the same
+    # profile shifted by eff_gap so both sides of the gap mirror each other.
+    piece_b = new_len - c1 - eff_gap
+    amp = min(8, max(3, min(c1, piece_b) // 2))
+    prof = _seam_profile(along + 1, edge_style, amp=amp)
+    seam_b = c1 + eff_gap  # position of the second piece's cut edge
+
+    path_a = QPainterPath()
+    path_b = QPainterPath()
+    if horizontal:
         path_a.moveTo(0, 0)
         path_a.lineTo(w, 0)
         for x in range(w, -1, -1):
             path_a.lineTo(x, c1 + prof[x])
         path_a.closeSubpath()
 
-        path_b = QPainterPath()
         path_b.moveTo(0, new_h)
         for x in range(0, w + 1):
-            path_b.lineTo(x, c1 + prof[x])
+            path_b.lineTo(x, seam_b + prof[x])
         path_b.lineTo(w, new_h)
         path_b.closeSubpath()
+    else:
+        path_a.moveTo(0, 0)
+        for y in range(0, h + 1):
+            path_a.lineTo(c1 + prof[y], y)
+        path_a.lineTo(0, h)
+        path_a.closeSubpath()
 
-        # Draw part B slightly overlapping upward, clipped to path_b
-        p.save()
-        p.setClipPath(path_b)
-        p.drawImage(0, c1 - amp, img.copy(0, max(0, c2 - amp), w, min(h - max(0, c2 - amp), new_h - c1 + amp)))
-        p.restore()
+        path_b.moveTo(new_w, 0)
+        path_b.lineTo(new_w, h)
+        for y in range(h, -1, -1):
+            path_b.lineTo(seam_b + prof[y], y)
+        path_b.closeSubpath()
 
-        # Draw part A clipped to path_a
-        p.save()
-        p.setClipPath(path_a)
-        p.drawImage(0, 0, img.copy(0, 0, w, min(h, c1 + amp + 1)))
-        p.restore()
-
-        # Subtle seam line / shadow so the styled cut edge is crisp and legible
-        seam = QPainterPath()
-        seam.moveTo(0, c1 + prof[0])
-        for x in range(1, w + 1):
-            seam.lineTo(x, c1 + prof[x])
-        p.setPen(QColor(0, 0, 0, 120 if edge_style == "torn" else 90))
-        p.drawPath(seam)
-        p.end()
-        return out
-
-    # vertical orientation
-    c1 = max(0, min(w - 1, c1))
-    c2 = max(c1 + 1, min(w, c2))
-    if c1 == 0 and c2 >= w:
-        return new_image(1, h)
-    part_a = img.copy(0, 0, c1, h) if c1 > 0 else None
-    part_b = img.copy(c2, 0, w - c2, h) if c2 < w else None
-    eff_gap = gp if (part_a is not None and part_b is not None) else 0
-    new_w = max(1, w - (c2 - c1) + eff_gap)
-    out = new_image(new_w, h)
-    p = QPainter(out)
-    p.setRenderHint(QPainter.RenderHint.Antialiasing)
-    if eff_gap > 0 or edge_style in ("smooth", "blurred") or part_a is None or part_b is None:
-        if part_a is not None:
-            p.drawImage(0, 0, part_a)
-        if part_b is not None:
-            p.drawImage(c1 + eff_gap, 0, part_b)
-        p.end()
-        if eff_gap == 0 and edge_style == "blurred" and part_a is not None and part_b is not None:
-            band = min(14, c1, new_w - c1)
-            if band >= 2:
-                strip = out.copy(c1 - band, 0, band * 2, h)
-                blurred = gaussian_blur(strip, max(3, band // 2))
-                p2 = QPainter(out)
-                p2.drawImage(c1 - band, 0, blurred)
-                p2.end()
-        return out
-
-    amp = min(8, max(3, min(c1, new_w - c1) // 2))
-    prof = _seam_profile(h + 1, edge_style, amp=amp)
-    path_a = QPainterPath()
-    path_a.moveTo(0, 0)
-    for y in range(0, h + 1):
-        path_a.lineTo(c1 + prof[y], y)
-    path_a.lineTo(0, h)
-    path_a.closeSubpath()
-
-    path_b = QPainterPath()
-    path_b.moveTo(new_w, 0)
-    path_b.lineTo(new_w, h)
-    for y in range(h, -1, -1):
-        path_b.lineTo(c1 + prof[y], y)
-    path_b.closeSubpath()
-
+    # Draw part B shifted so its cut edge lands on seam_b, clipped to path_b.
+    shift = seam_b - c2
     p.save()
     p.setClipPath(path_b)
-    p.drawImage(c1 - amp, 0, img.copy(max(0, c2 - amp), 0, min(w - max(0, c2 - amp), new_w - c1 + amp), h))
+    if horizontal:
+        src_y = max(0, c2 - amp)
+        p.drawImage(0, src_y + shift, img.copy(0, src_y, w, h - src_y))
+    else:
+        src_x = max(0, c2 - amp)
+        p.drawImage(src_x + shift, 0, img.copy(src_x, 0, w - src_x, h))
     p.restore()
 
+    # Draw part A clipped to path_a
     p.save()
     p.setClipPath(path_a)
-    p.drawImage(0, 0, img.copy(0, 0, min(w, c1 + amp + 1), h))
+    if horizontal:
+        p.drawImage(0, 0, img.copy(0, 0, w, min(h, c1 + amp + 1)))
+    else:
+        p.drawImage(0, 0, img.copy(0, 0, min(w, c1 + amp + 1), h))
     p.restore()
 
-    seam = QPainterPath()
-    seam.moveTo(c1 + prof[0], 0)
-    for y in range(1, h + 1):
-        seam.lineTo(c1 + prof[y], y)
-    p.setPen(QColor(0, 0, 0, 120 if edge_style == "torn" else 90))
-    p.drawPath(seam)
+    # Subtle seam line / shadow so the styled cut edge is crisp and legible
+    pen_alpha = 120 if edge_style == "torn" else 90
+    for seam_at in ((c1, seam_b) if eff_gap > 0 else (c1,)):
+        seam = QPainterPath()
+        if horizontal:
+            seam.moveTo(0, seam_at + prof[0])
+            for x in range(1, w + 1):
+                seam.lineTo(x, seam_at + prof[x])
+        else:
+            seam.moveTo(seam_at + prof[0], 0)
+            for y in range(1, h + 1):
+                seam.lineTo(seam_at + prof[y], y)
+        p.setPen(QColor(0, 0, 0, pen_alpha))
+        p.drawPath(seam)
     p.end()
     return out
 

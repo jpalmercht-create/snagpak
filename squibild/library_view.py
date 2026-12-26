@@ -78,6 +78,7 @@ class LibrarySidebarPanel(QWidget):
     filter_selected = pyqtSignal(object)   # ("date"|"folder"|"tag", value)
     changed = pyqtSignal()
     status = pyqtSignal(str)
+    editor_requested = pyqtSignal()   # 5.0.6: "Back to Editor" button at the top of the sidebar
 
     def __init__(self, library, parent=None):
         super().__init__(parent)
@@ -88,6 +89,19 @@ class LibrarySidebarPanel(QWidget):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(6, 6, 4, 6)
         lay.setSpacing(6)
+
+        # 5.0.6: prominent, always-visible way back to the Editor (also in View > Editor)
+        self.back_to_editor_btn = QPushButton(icon("editor"), "Back to Editor")
+        self.back_to_editor_btn.setObjectName("BackToEditorButton")
+        self.back_to_editor_btn.setToolTip("Switch back to the Editor")
+        self.back_to_editor_btn.setMinimumHeight(34)
+        self.back_to_editor_btn.setStyleSheet(
+            "QPushButton#BackToEditorButton { background: #0f8b8d; color: white; font-weight: 600;"
+            " border: 1px solid #0b6e70; border-radius: 6px; padding: 6px 10px; text-align: center; }"
+            "QPushButton#BackToEditorButton:hover { background: #12a3a5; }"
+            "QPushButton#BackToEditorButton:pressed { background: #0b6e70; }")
+        self.back_to_editor_btn.clicked.connect(self.editor_requested.emit)
+        lay.addWidget(self.back_to_editor_btn)
 
         hdr = QLabel("<b>Library</b>")
         hdr.setObjectName("SidebarTitle")

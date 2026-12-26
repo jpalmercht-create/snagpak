@@ -64,6 +64,11 @@
     <binary>snagpak</binary>
   </provides>
   <releases>
+    <release version="5.0.6" date="2026-12-26">
+      <description>
+        <p>5.0.6 adds a Back to Editor button at the top of the Library sidebar, and makes Cut Out with a gap follow the selected edge style (Saw Tooth, Wave Edge, Torn Paper, Blurred Edges) on both sides of the gap.</p>
+      </description>
+    </release>
     <release version="5.0.5" date="2026-12-26">
       <description>
         <p>5.0.5 fixes: stacked Enhance on a selected element (Fast after AI no longer errors), and Ctrl/Shift+click keeps the Select tool active for multi-select.</p>

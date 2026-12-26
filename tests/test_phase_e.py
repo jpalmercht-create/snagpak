@@ -19,7 +19,7 @@ from squibild.effects import find_realesrgan, realesrgan_models_dir
 
 def test_app_branding_constants():
     assert APP_NAME == "Squibild"
-    assert __version__ == "5.0.5"
+    assert __version__ == "5.0.6"
     assert APP_ID == "io.github.jpalmercht_create.Squibild"
     assert default_storage_dir().name == "Squibild"
     assert legacy_storage_dir().name == "SnagPak"

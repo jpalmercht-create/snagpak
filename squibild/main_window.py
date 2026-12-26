@@ -91,6 +91,7 @@ class MainWindow(QMainWindow):
         self._active_profile_idx = max(0, min(self.settings.active_profile, max(0, len(self.settings.profiles) - 1)))
         self._build_menu_bar()
 
+        self.sidebar_panel.editor_requested.connect(self.back_to_editor)
         self.sidebar_panel.filter_selected.connect(self._on_sidebar_filter)
         self.sidebar_panel.changed.connect(self._library_changed)
         self.sidebar_panel.status.connect(lambda m: self.statusBar().showMessage(m, 4000))
@@ -327,6 +328,15 @@ class MainWindow(QMainWindow):
     def show_editor(self):
         self.stack.setCurrentWidget(self.editor)
         self.act_editor.setChecked(True)
+
+    def back_to_editor(self):
+        """5.0.6: sidebar 'Back to Editor'. Shows the Editor; if nothing is open there,
+        loads the most recent capture (or leaves the Editor's empty state)."""
+        if self.editor.current_id is None or self.editor.scene is None:
+            recent = self.library.recent(1)
+            if recent:
+                self.editor.open_capture(recent[0]["id"])
+        self.show_editor()
 
     def show_library(self):
         self.editor.save_current()

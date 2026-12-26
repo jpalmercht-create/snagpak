@@ -4,6 +4,16 @@ All notable changes to Squibild are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses [Semantic Versioning](https://semver.org/).
 
+## [5.0.6] - 2026-12-26
+
+### Added
+
+- **Back to Editor button in the Library sidebar**: a prominent **Back to Editor** button (with the Editor icon) now sits at the top of the Library sidebar, so switching back to the Editor is always one click away, including while a folder is open. The View > Editor menu item is unchanged. If no image is open in the Editor, the button still switches to the Editor and loads the most recent capture, or shows the Editor's empty state when the Library is empty.
+
+### Fixed
+
+- **Cut Out with gap ignored the edge style**: with **With gap** selected, Cut Out always left a straight-edged gap, even when Saw Tooth, Wave Edge, Torn Paper, or Blurred Edges was chosen. Both edges of the gap now follow the selected edge style, matching the No gap look. The two edges use the same profile offset by the gap width, so the gap keeps a consistent width. With Blurred Edges, both edges facing the gap are softened.
+
 ## [5.0.5] - 2026-12-26
 
 ### Fixed
